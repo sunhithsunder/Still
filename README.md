@@ -1,6 +1,10 @@
-# Still 0.1.0
+# Still 0.1.1
 
 Still is a text-only Android home launcher. This preview uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
+
+## Changes in 0.1.1
+
+Home favourites respond to taps and long presses only across the width of the app name. The space beside a name is available for home gestures, including long-press for Settings. Timer text is separate. The app drawer keeps its full-width rows.
 
 ## Start here
 
@@ -37,6 +41,8 @@ The debug APK appears under app/build/outputs/apk/debug. A local debug build has
 
 - Check the default Home action, Back, screen rotation and lock/unlock.
 - Hide everything in Blank mode. Verify long press → Settings and swipe up → All apps.
+- Check a short favourite at left, centre and right alignment. Tap the name, then the space beside it. Only the name should open the app. Hold the name for app options and hold empty space for Settings.
+- Repeat with letter spacing, a long name that wraps and a timer indicator. Tap the short line's empty area and the timer. Neither should launch the app.
 - Rename an app. Search both names, hide it, check that both disappear, then unhide.
 - Set a one-minute limit for a nonessential app. Switch away midway, then return. Confirm the time away does not count.
 - Confirm expiry returns to Still. Try reopening from the drawer, Recents and a notification. Check the screen shown for each route.

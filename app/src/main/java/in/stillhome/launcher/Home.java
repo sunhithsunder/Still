@@ -314,7 +314,43 @@ public class Home extends Activity {
         boolean blocked=t.blocked(a.pkg);
         String extra="";
         if(on("indicators",false)&&t.limit(a.pkg)>0)extra="   ·   "+remaining(a.pkg);
-        TextView v=text(a.name+extra,num("size",23),blocked?small:fg);
+        int size=num("size",23),color=blocked?small:fg;
+        TextView v;
+        if(home){
+            v=new FavouriteLabel(this);
+            ink(v,a.name,size,color);
+            LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+            content.gravity=align;
+            if(extra.isEmpty()){
+                box.addView(v,content);
+            }else{
+                // Keep the timer visible without making it part of the app button.
+                LinearLayout group=new LinearLayout(this){
+                    @Override protected void onMeasure(int widthSpec,int heightSpec){
+                        // Put the timer on its own line if both labels cannot fit.
+                        int natural=MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED);
+                        getChildAt(0).measure(natural,heightSpec);
+                        getChildAt(1).measure(natural,heightSpec);
+                        int needed=getChildAt(0).getMeasuredWidth()+getChildAt(1).getMeasuredWidth();
+                        boolean wrap=MeasureSpec.getMode(widthSpec)!=MeasureSpec.UNSPECIFIED
+                            && needed>MeasureSpec.getSize(widthSpec);
+                        setOrientation(wrap?VERTICAL:HORIZONTAL);
+                        super.onMeasure(widthSpec,heightSpec);
+                    }
+                };
+                group.setGravity(align|Gravity.CENTER_VERTICAL);
+                group.setBaselineAligned(false);
+                group.addView(v,new LinearLayout.LayoutParams(H,H));
+                TextView timer=new TextView(this);
+                ink(timer,extra,size,color);
+                timer.setLetterSpacing(num("letters",0)/100f);
+                group.addView(timer,new LinearLayout.LayoutParams(H,H));
+                box.addView(group,content);
+            }
+        }else{
+            v=text(a.name+extra,size,color);
+        }
         v.setMinHeight(dp(48));int pad=dp(num("space",12));
         v.setPadding(0,pad,0,pad);v.setLetterSpacing(num("letters",0)/100f);
         v.setGravity((home?align:Gravity.START)|Gravity.CENTER_VERTICAL);
@@ -711,6 +747,6 @@ public class Home extends Activity {
             p.edit().clear().apply();refresh();stack.subList(1,stack.size()).clear();go("Welcome");
         }));
         section("About");
-        hint("Still  0.1.0\nOffline launcher for Android. Settings and timer data stay on your phone.");
+        hint("Still  0.1.1\nOffline launcher for Android. Settings and timer data stay on your phone.");
     }
 }
