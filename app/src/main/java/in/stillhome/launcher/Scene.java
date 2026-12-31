@@ -71,5 +71,10 @@ final class Scene {
         float x=lum(a)+.05f,y=lum(b)+.05f;
         return Math.max(x,y)/Math.min(x,y);
     }
+    // Keep parallax near the contrast boundary from flashing the status icons.
+    static boolean darkIcons(float luminance,boolean initialised,boolean previous){
+        if(initialised && luminance>=.155f && luminance<=.205f)return previous;
+        return luminance>.179f;
+    }
     static int ink(int bg){return lum(bg)>.179f?0xff000000:0xffffffff;}
 }

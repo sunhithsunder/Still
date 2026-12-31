@@ -14,7 +14,12 @@ final class Stage extends FrameLayout implements SensorEventListener {
     final Walls owner;
     final Scene scene;
     final int[] v;
-    final boolean preview;
+    final boolean preview,showStatus;
+    boolean darkIcons,iconsSet;
+    private final Runnable applyIcons=this::updateIcons;
+    private void updateIcons(){
+        if(isAttachedToWindow() && owner.stage==this && h.is("Home"))HomeBars.icons(h.getWindow(),darkIcons);
+    }
     final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
     final Matrix matrix=new Matrix(),inverse=new Matrix();
     final ArrayList<TextView> labels=new ArrayList<>();
@@ -35,6 +40,10 @@ final class Stage extends FrameLayout implements SensorEventListener {
     Stage(Home home,View child,boolean small){
         super(home);
         h=home;preview=small;owner=h.walls;scene=owner.s;v=scene.v;
+        showStatus=h.on("status",false);
+        if(!preview)setOnApplyWindowInsetsListener((view,insets)->{
+            HomeBars.inset(view,insets,showStatus);return insets;
+        });
         addView(child,new LayoutParams(-1,-1));setWillNotDraw(false);
         if(scene.system() && Build.VERSION.SDK_INT>=27)try{
             WallpaperColors colours=WallpaperManager.getInstance(h).getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
@@ -108,6 +117,19 @@ final class Stage extends FrameLayout implements SensorEventListener {
         if(apps.contains((int)x,(int)y))rgb=Art.mix(rgb,Color.BLACK,v[SHADE]/100f);
         return rgb;
     }
+    private void statusIcons(){
+        if(preview||!showStatus||getPaddingTop()==0)return;
+        // Sample both icon clusters, avoiding a central camera cutout.
+        float y=getPaddingTop()*.5f,sum=0;
+        for(int i=0;i<4;i++){
+            float x=width*(.05f+i*.075f);
+            sum+=Scene.lum(colourAt(x,y))+Scene.lum(colourAt(width-x,y));
+        }
+        boolean dark=Scene.darkIcons(sum/8f,iconsSet,darkIcons);
+        if(!iconsSet||darkIcons!=dark){
+            darkIcons=dark;iconsSet=true;removeCallbacks(applyIcons);post(applyIcons);
+        }
+    }
     void collect(View view){
         if(view.getVisibility()!=VISIBLE)return;
         if(view instanceof TextView){labels.add((TextView)view);return;}
@@ -157,6 +179,7 @@ final class Stage extends FrameLayout implements SensorEventListener {
             c.drawRect(0,apps.top-d,width,apps.bottom+d,overlay);
         }
         overlay.setShader(null);
+        statusIcons();
         boolean warn=false;
         for(TextView t:labels){
             bounds(t);
@@ -198,6 +221,7 @@ final class Stage extends FrameLayout implements SensorEventListener {
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
+        if(!preview){iconsSet=false;requestApplyInsets();}
         if(!preview && v[PARALLAX]==1 && !h.getSystemService(android.os.PowerManager.class).isPowerSaveMode()){
             sensors=h.getSystemService(SensorManager.class);
             Sensor g=sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
@@ -208,7 +232,7 @@ final class Stage extends FrameLayout implements SensorEventListener {
         stop();bitmap=pixels=processed=soft=null;grain=null;dirty=true;
     }
     void stop(){if(sensors!=null)sensors.unregisterListener(this);sensors=null;}
-    @Override protected void onDetachedFromWindow(){stop();super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){removeCallbacks(applyIcons);stop();super.onDetachedFromWindow();}
     public void onAccuracyChanged(Sensor s,int a){}
     public void onSensorChanged(SensorEvent e){
         if(!h.active||bitmap==null)return;

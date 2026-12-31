@@ -134,6 +134,8 @@ final class Design {
             if(content==null)return;
             View screen=h.getWindow().getDecorView();
             int w=Math.max(1,screen.getWidth()),v=Math.max(1,screen.getHeight());
+            WindowInsets insets=screen.getRootWindowInsets();
+            if(content instanceof Stage && insets!=null)HomeBars.inset(content,insets,((Stage)content).showStatus);
             content.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(v,MeasureSpec.EXACTLY));
             float scale=Math.min((width-h.dp(12))/(float)w,(height-h.dp(12))/(float)v);
             content.setScaleX(scale);content.setScaleY(scale);

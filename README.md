@@ -1,8 +1,14 @@
-# Still 1.0
+# Still 1.0.0
 
 Still is a text-only Android home launcher. It uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
 
 [Download the latest APK from Releases](https://github.com/sunhithsunder/Still/releases/latest). Install over the previous signed version to keep your settings.
+
+## Still 1.0.0
+
+Home wallpapers now extend behind the status bar. Choose **Settings → Visibility → Status bar** to show or hide the icons. Still estimates the brightness behind the icons and adjusts their colour. With system wallpaper, it uses Android’s reported wallpaper colour where available. The foreground layout keeps space for the status bar, camera cutout and navigation controls.
+
+Install **Still-1.0.0.apk** over Still 1.0 to keep your settings.
 
 ## Still 1.0
 
@@ -123,7 +129,11 @@ java -cp build/checks in.stillhome.launcher.StableCheck
 
 The debug APK appears under app/build/outputs/apk/debug. A local debug build has a different signing identity from the provided preview. Switching between them requires uninstalling the old build, which erases preferences. Keep the previous launcher installed.
 
+With Python 3 and JDK 17 on your PATH, run `python checks/test_status_bars.py` to check status bar behaviour with simulated Android window and inset objects.
+
 ## Phone test checklist
+
+- On 1.0.0, show the status bar and switch between bright and dark wallpapers. Verify the image reaches the top edge, the icons remain readable and interactive text clears the camera cutout. Rotate the phone, hide the bar, then open the drawer and Settings to check their regular backgrounds.
 
 - Install over 0.9 and check the existing profile and active timers. Reboot and verify timer access, expiry, reset and profile switching.
 - Check wallpaper framing in both orientations, including very wide photos, locked positioning and foreground tracing. Switch to a second profile and verify that its wallpaper stays independent.

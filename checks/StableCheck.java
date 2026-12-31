@@ -15,6 +15,12 @@ public class StableCheck {
         catch(IllegalArgumentException expected){passed++;}
     }
     public static void main(String[] args)throws Exception{
+        ok(!Scene.darkIcons(Scene.lum(0xff000000),false,true),"white icons on black");
+        ok(Scene.darkIcons(Scene.lum(0xffffffff),false,false),"dark icons on white");
+        ok(Scene.darkIcons(.18f,true,true),"parallax holds dark icons");
+        ok(!Scene.darkIcons(.18f,true,false),"parallax holds light icons");
+        ok(Scene.darkIcons(.22f,true,false),"changes to a bright background");
+        ok(!Scene.darkIcons(.11f,true,true),"changes to a dark background");
         Scene s=new Scene();
         for(int i=0;i<=8;i++){
             s.v[SOURCE]=i;s.photo=i==PHOTO?UUID.randomUUID().toString():"";

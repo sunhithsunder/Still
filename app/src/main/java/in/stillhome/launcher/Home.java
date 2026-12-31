@@ -61,6 +61,7 @@ public class Home extends Activity {
     Transfer transfer;
     Options extras;
     Walls walls;
+    final HomeBars bars=new HomeBars();
     Guard guard;
     int drawnTheme;
     Runnable returned;
@@ -338,13 +339,12 @@ public class Home extends Activity {
         align=new int[]{Gravity.LEFT,Gravity.CENTER_HORIZONTAL,Gravity.RIGHT}[num("hand",0)==0?num("align",0):num("hand",0)==1?0:2];
         dialogStyle=light?android.R.style.Theme_Material_Light_Dialog_Alert:android.R.style.Theme_Material_Dialog_Alert;
         Window w=getWindow();
-        w.setBackgroundDrawable(new ColorDrawable(bg));w.setStatusBarColor(bg);w.setNavigationBarColor(bg);
-        w.getDecorView().setSystemUiVisibility(light?View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0);
+        w.setBackgroundDrawable(new ColorDrawable(bg));
+        walls.setup();
+        bars.apply(w,is("Home")&&walls.enabled(),!is("Home")||on("status",false),light,bg);
         if((on("secureSettings",false)||on("secureHidden",false)) && !is("Home")&&!is("All apps"))
             w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if(is("Home")&&!on("status",false))w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        else w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
     }
     LinearLayout col(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
     void add(View v){box.addView(v,new LinearLayout.LayoutParams(W,H));}
@@ -394,7 +394,7 @@ public class Home extends Activity {
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(),0);
             search=null;
         }
-        colours();walls.setup();
+        colours();
         if(is("All apps")){scroll=null;box=null;drawer();return;}
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);scroll.setVerticalScrollBarEnabled(on("scroll",false));
