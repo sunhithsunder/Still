@@ -93,7 +93,7 @@ final class Wellbeing {
             });
             link("Delete all timers",()->h.confirm("Delete all timers?",
                 "Remove every individual limit, group and schedule. Saved history and home settings stay unchanged.",
-                "Delete all",()->{t.clearAll();refresh();}));
+                "Delete all",()->h.guard.deletion(()->{t.clearAll();refresh();})));
         }
         section("Preferences");
         link("Ignore settings",()->go("Ignore settings"));
@@ -178,7 +178,7 @@ final class Wellbeing {
             pause(id);
             if(t.personal(id))link("Delete timer",()->h.confirm("Delete timer?",
                 "Remove individual limits and schedules for "+name(id)+"."+(g.isEmpty()?"":" Its shared timer will still apply."),
-                "Delete",()->{t.remove(id);exitTimer();}));
+                "Delete",()->h.guard.deletion(()->{t.remove(id);exitTimer();})));
         }
     }
     void pause(String id){
@@ -258,9 +258,9 @@ final class Wellbeing {
         hint(members.isEmpty()?"No apps selected yet.":android.text.TextUtils.join("\n",members));
         link("Choose apps",()->select(id));
         pause(id);
-        link("Delete shared timer",()->h.confirm("Delete "+name(id)+"?","Individual limits stay in place.","Delete",()->{
+        link("Delete shared timer",()->h.confirm("Delete "+name(id)+"?","Individual limits stay in place.","Delete",()->h.guard.deletion(()->{
             t.remove(id);exitTimer();
-        }));
+        })));
     }
     void select(String group){
         ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
@@ -338,7 +338,7 @@ final class Wellbeing {
         TextView home=h.text("Go home",22,h.accent);home.setMinHeight(h.dp(60));h.action(home,h::root);
         if(t.allow(id,1)||t.allow(id,0)){
             TextView ignore=h.text("Ignore",16,h.dim);ignore.setMinHeight(h.dp(48));
-            h.action(ignore,()->{
+            h.guard.hold(ignore,()->{
                 int fixed=new int[]{0,5,10,30}[n("delay")];
                 int delay=Policy.delay(t.count(id),fixed,h.on("progressive",false));
                 if(delay==0){ignoreMenu(id);return;}
@@ -353,6 +353,8 @@ final class Wellbeing {
             });
         }else hint("No more extensions today.");
         h.flex();
+        if(h.on("emergency",false)||h.guard.strict())link("Emergency access",()->h.confirm("Open for five minutes?",
+            "This overrides the current limit and counts towards usage.","Open",()->{t.emergency(id);h.open(h.find(id));}));
         TextView manage=h.text("Manage timer",14,h.dim);manage.setMinHeight(h.dp(48));
         h.action(manage,()->h.go("Timer",id));
     }

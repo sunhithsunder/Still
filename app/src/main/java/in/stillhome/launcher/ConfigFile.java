@@ -9,11 +9,12 @@ final class ConfigFile {
     static final int MAX=24*1024*1024,FONT=5*1024*1024;
     static final String ID="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     static final String MAGIC="Still settings 1";
-    static final Set<String> BOOL=ProfileStore.set("auto fade bold 24 search keyboard headers scroll shortcut feedback progressive allDay progress");
+    static final Set<String> BOOL=ProfileStore.set("auto fade bold 24 search keyboard headers scroll shortcut feedback progressive allDay progress hc themeAuto only single jump emergency strict");
     static final Set<String> TEXT=ProfileStore.set("phrase expiry profiles base active");
-    static final Set<String> OMIT=ProfileStore.set("temp expires manualUntil notify stats history welcome allPause");
+    static final Set<String> OMIT=ProfileStore.set("temp expires manualUntil notify stats history welcome allPause secureSettings secureHidden");
     final Map<String,Object> options=new TreeMap<>();
     final Map<String,byte[]> fonts=new TreeMap<>();
+    static boolean wall(String k){return k.equals("wall")||k.startsWith("slot.")&&k.endsWith(".wall");}
     static boolean keep(String k){
         if(k.startsWith("slot.")){
             int dot=k.indexOf('.',5);
@@ -29,7 +30,15 @@ final class ConfigFile {
         if(k.matches("opacity[0-3]"))return range(n,5,100);
         if(k.matches("theme|font[0-3]?|format|delay"))return range(n,0,3);
         if(k.matches("align[0-3]?|pos[0-3]?|sensitivity|historyPeriod|screenPeriod|mode"))return range(n,0,2);
-        if(k.matches("gesture[0-4]"))return range(n,0,8);
+        if(k.matches("gesture[0-5]"))return range(n,0,10);
+        if(k.matches("swipe[0-3]|order|hand|strength"))return range(n,0,2);
+        if(k.matches("weight[0-3]"))return range(n,0,9);
+        if(k.matches("offsetX[0-3]"))return range(n,-120,120);
+        if(k.matches("offsetY[0-3]"))return range(n,-180,180);
+        if(k.matches("deleteDelay|holdIgnore"))return range(n,0,3);
+        if(k.matches("dawn|dusk"))return range(n,0,1439);
+        if(k.equals("rank"))return range(n,1,9999);
+        if(k.equals("gap"))return range(n,0,120);
         if(k.matches("from|to|start|end"))return range(n,0,1439);
         if(k.equals("days"))return range(n,0,127);
         if(k.matches("limit|session|cool|launchCap|dow[0-6]|maxMinutes|maxCount"))return range(n,0,1440);
@@ -79,7 +88,8 @@ final class ConfigFile {
             }else require(!ProfileStore.CONFIG.contains(k) && !k.matches("profile|type|from|to"));
             if(k.matches("file[0-3]"))require(v instanceof String && fonts.containsKey(v));
             if(k.equals("group"))require(v instanceof String && v.toString().matches("#"+ID));
-            if(TEXT.contains(k)||k.matches("profile|type|target[0-4]|name|group|groupName|fav|file[0-3]")){
+            if(k.equals("wall")){require(Scene.portable(v));continue;}
+            if(TEXT.contains(k)||k.matches("profile|type|target[0-5]|name|group|groupName|fav|file[0-3]|category|remind")){
                 require(v instanceof String && (k.equals("fav")||k.equals("profiles")||v.toString().length()<=256));
             }else if(BOOL.contains(k)||k.matches("bold[0-3]|hide|exclude")||
                     (ProfileStore.LOCAL.contains(k)&&!k.equals("mode")))require(v instanceof Boolean);

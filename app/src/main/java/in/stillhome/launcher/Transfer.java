@@ -1,6 +1,9 @@
 package in.stillhome.launcher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.widget.EditText;
+import android.text.InputType;
 import android.content.*;
 import android.database.Cursor;
 import android.graphics.Typeface;
@@ -21,7 +24,8 @@ final class Transfer {
     }
     void page(){
         h.hint("Save a personal copy of your layouts, app names, hidden apps, timer rules, profiles, schedules and imported fonts. Backups include any Ignore phrase. Keep them private.");
-        h.link("Export settings",()->pick(EXPORT));
+        h.hint("New backups require a password. Keep it safe. Still cannot recover it. Photos, local style presets and device locks stay on this phone.");
+        h.link("Export encrypted settings",()->pick(EXPORT));
         h.link("Restore settings",()->pick(IMPORT));
         h.section("Stays on this phone");
         h.hint("History, time used, temporary sessions, Android permissions and tracking consent are excluded. Restoring replaces settings and resets current timer counters. Saved reports stay on the phone.");
@@ -69,16 +73,31 @@ final class Transfer {
         return "Imported font";
     }
     void ui(Runnable job){h.handler.post(()->{if(!h.isDestroyed()&&!h.isFinishing())job.run();});}
+    void password(boolean create,java.util.function.Consumer<char[]> task){
+        EditText edit=new EditText(h);
+        edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        edit.setSingleLine();edit.setHint("Password");
+        AlertDialog d=new AlertDialog.Builder(h,h.dialogStyle).setTitle(create?"Set a backup password":"Unlock backup")
+            .setMessage(create?"Use at least 10 characters. You will need this password to restore your settings.":"Enter the password you used for this file.")
+            .setView(edit).setNegativeButton("Cancel",null).setPositiveButton(create?"Encrypt":"Unlock",null).create();
+        h.modal=d;d.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(edit.length()<(create?10:1)){edit.setError("Enter a longer password");return;}
+            char[] chars=new char[edit.length()];edit.getText().getChars(0,edit.length(),chars,0);
+            edit.setText("");d.dismiss();task.accept(chars);
+        });
+    }
     void result(int code,int result,Intent intent){
         if(code<EXPORT||result!=Activity.RESULT_OK||intent==null||intent.getData()==null)return;
         Uri uri=intent.getData();
         if(!"content".equals(uri.getScheme())){h.say("Choose a document from Files");return;}
         if(code==IMPORT){
-            h.confirm("Restore this backup?","Only open a trusted Still backup. It can include fonts. This replaces profiles and settings and resets active timer counts. Recorded history is kept.",
-                "Restore",()->run(code,uri));
-        }else run(code,uri);
+            h.confirm("Restore this backup?","Only open a trusted Still backup. It can include fonts. This replaces profiles and wallpapers, removes local wallpaper photos and resets timer counts. Originals in your gallery and recorded history are kept.",
+                "Restore",()->run(code,uri,null,null));
+        }else if(code==EXPORT)password(true,secret->run(code,uri,secret,null));
+        else run(code,uri,null,null);
     }
-    void run(int code,Uri uri){
+    void run(int code,Uri uri,char[] secret,byte[] encrypted){
         h.loader.execute(()->{
             try{
                 ContentResolver resolver=h.getContentResolver();
@@ -87,7 +106,7 @@ final class Transfer {
                     int total=0;
                     for(Map.Entry<String,?> a:p.getAll().entrySet()){
                         String k=a.getKey();
-                        if(ConfigFile.keep(k))file.options.put(k,a.getValue());
+                        if(ConfigFile.keep(k) && !(ConfigFile.wall(k)&&!Scene.portable(a.getValue())))file.options.put(k,a.getValue());
                         if(k.startsWith("type.")){
                             String id=k.substring(5);
                             byte[] bytes=read(new FileInputStream(font(h,id)),ConfigFile.FONT);
@@ -96,13 +115,18 @@ final class Transfer {
                             file.fonts.put(id,bytes);
                         }
                     }
-                    byte[] bytes=file.encode();
+                    byte[] bytes=Vault.seal(file.encode(),secret);
                     try(OutputStream out=resolver.openOutputStream(uri,"wt")){
                         if(out==null)throw new IOException();out.write(bytes);
                     }
                     ui(()->h.say("Settings exported"));
                 }else if(code==IMPORT){
-                    ConfigFile file=ConfigFile.decode(read(resolver.openInputStream(uri),ConfigFile.MAX));
+                    byte[] data=encrypted==null?read(resolver.openInputStream(uri),ConfigFile.MAX+48):encrypted;
+                    boolean locked=Vault.locked(data);
+                    if(locked && secret==null){
+                        ui(()->password(false,chars->run(code,uri,chars,data)));return;
+                    }
+                    ConfigFile file=ConfigFile.decode(locked?Vault.open(data,secret):data);
                     Map<String,String> installed=new HashMap<>();
                     try{
                         for(String id:file.fonts.keySet())installed.put(id,install(file.fonts.get(id)));
@@ -120,23 +144,23 @@ final class Transfer {
                         e.apply();h.redraw();h.say("Imported "+name);
                     });
                 }
-            }catch(Exception failure){
+            }catch(Exception|OutOfMemoryError failure){
                 ui(()->h.say(code>=FONT?"Choose a valid TTF or OTF file up to 5 MB":
-                    code==IMPORT?"Couldn’t read this backup. Settings unchanged.":"Export failed. Check storage and the 24 MB backup limit."));
-            }
+                    code==IMPORT?"Incorrect password or damaged backup. Settings unchanged.":"Export failed. Check storage and the 24 MB backup limit."));
+            }finally{if(secret!=null)Arrays.fill(secret,(char)0);}
         });
     }
     void restore(Map<String,Object> options,Map<String,String> remap){
         List<String> previous=h.design.fonts();
         SharedPreferences.Editor e=p.edit().clear().putBoolean("welcome",true);
-        for(String key:new String[]{"notify","stats","history"})e.putBoolean(key,h.on(key,false));
+        for(String key:new String[]{"notify","stats","history","secureSettings","secureHidden"})e.putBoolean(key,h.on(key,false));
         for(Map.Entry<String,Object> a:options.entrySet()){
             String k=a.getKey();Object value=a.getValue();
             if(k.startsWith("type."))k="type."+remap.get(k.substring(5));
             if(k.startsWith("file"))value=remap.get((String)value);
             ProfileStore.put(e,k,value);
         }
-        e.apply();h.design.cache.clear();
+        e.apply();h.design.cache.clear();h.walls.cleanup();
         for(String id:previous)font(h,id).delete();
         h.profiles.sync(false);h.indexApps();h.root();h.say("Settings restored");
     }

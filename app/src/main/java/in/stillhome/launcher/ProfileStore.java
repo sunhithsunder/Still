@@ -7,9 +7,9 @@ import java.util.*;
 /** The active profile keeps the v0.3 keys. Only inactive profiles have a slot. */
 final class ProfileStore {
     static final String DEFAULT="home";
-    static final Set<String> CONFIG=set("hide exclude name limit session cool weekly launchCap days start end dow0 dow1 dow2 dow3 dow4 dow5 dow6 group groupName");
+    static final Set<String> CONFIG=set("remind gap category rank hide exclude name limit session cool weekly launchCap days start end dow0 dow1 dow2 dow3 dow4 dow5 dow6 group groupName");
     static final Set<String> COUNTERS=set("day used extra paused until run week weekUsed opens stamp count granted pass hit");
-    static final Set<String> LOCAL=set("fav lock mode battery showFav clock date status indicators music allPause");
+    static final Set<String> LOCAL=set("wall fav lock mode battery showFav clock date status indicators music allPause");
     static Set<String> set(String names){return new HashSet<>(Arrays.asList(names.split(" ")));}
     final SharedPreferences p;
     ProfileStore(SharedPreferences prefs){p=prefs;}

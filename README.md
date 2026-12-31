@@ -1,12 +1,44 @@
-# Still 0.9
+# Still 1.0
 
 Still is a text-only Android home launcher. It uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
 
 [Download the latest APK from Releases](https://github.com/sunhithsunder/Still/releases/latest). Install over the previous signed version to keep your settings.
 
+## Still 1.0
+
+Your existing solid background stays in place after upgrading. To try a wallpaper, hold empty space, open **Settings → Wallpaper** and choose a source. Changes save to the active profile. **Use appearance** restores your base theme. Still never changes the Android system wallpaper.
+
+### Wallpapers
+
+- **Source** offers Android’s system wallpaper, a custom solid colour, AMOLED black, two-colour gradients, local photos and three original landscapes. Gallery import uses the Android file picker and saves a resized copy in Still. The file limit is 48 MB. Replacing the last reference removes that copy. The original stays in your gallery.
+- **Frame** lets you pinch, drag, flip, lock positioning and choose Fill, Fit or Centre. Rotate the phone to set the other orientation. Zoom and offsets are independent for each orientation.
+- **Tone** includes blur, brightness, saturation, contrast, grayscale, dark overlay, temperature, vignette and film grain. Changes appear in the preview.
+- **Text** offers automatic colour, shadows, a gradient behind favourites and local blur. Contrast warnings use a sample behind each label. Check actual readability on detailed photos. Switch automatic colour off to keep your manual text colours.
+- **FX** includes duotone, sepia, faded film, cool print, pixelation and subtle tilt parallax. Parallax needs a gravity sensor and pauses in battery saver. For clock depth, choose **Trace foreground** and draw one continuous outline around a subject overlapping the clock. The outline closes when you lift your finger.
+- Android renders its own wallpaper directly, so the preview shows part of it. System backgrounds support overlays and estimated text colour. Use a photo or a built-in landscape for positioning, filters, local blur, depth and parallax.
+
+### Home and drawer
+
+- **Gestures** adds lock screen, notifications, hold actions, per-direction sensitivity and three system haptic patterns. Lock and notifications use the optional accessibility service. Lock needs Android 9 or newer. Haptic feel varies by phone. A customised hold keeps Settings available.
+- **App drawer** adds alphabet jump, numeric positions, named categories, search-only mode and optional single-result launch after 700 ms. Holding an app lets you edit its order, category and opening reminder.
+- **Live preview** adds fine offsets and numeric font weights on Android 9 and up. **Favourites → Space after** adjusts individual gaps. **Styles** saves local appearance presets and schedules the light and dark base themes independently of wallpaper.
+- **Accessibility** adds high contrast and left or right alignment. Home exposes Settings and All apps as accessibility actions. Use **Search settings**, **Permissions** and **Diagnostics** to find controls, check access, replay setup or reset a section.
+
+### Focus and privacy
+
+**Strict focus** can lock timer changes during a temporary profile session, delay deletion and require a hold to Ignore. Emergency access grants five minutes. You can also end focus early. These are voluntary limits. Opening reminders apply to launches from Still.
+
+**Privacy** protects Settings and hidden app lists using Android biometrics or the device screen lock. Android 8 uses the screen lock. The protection applies inside Still. Other launchers, notifications, Recents and system settings may still reveal apps. An enabled screen lock is required.
+
+New **Backup and restore** exports require a password of at least ten characters. Still uses PBKDF2-HMAC-SHA256 and AES-256-GCM. Keep the password safe. Older unencrypted 0.9 backups still import. Gallery images, local style presets, access grants and lock preferences are excluded. Restoring replaces all profiles, removes local wallpaper photo copies and resets current timer counts. Recorded reports and gallery originals are kept.
+
+### Verification
+
+The release build and automated JVM checks cover rule calculations, simulated app preferences and touch bounds, wallpaper settings, image smoothing and backup round-trips. No physical phone or emulator was available for this build. Verify upgrades, rendering, permissions, battery use, gesture behaviour and timer enforcement on your own device before relying on them.
+
 ## Changes in 0.9
 
-This release combines the planned 0.4 and 0.5 features. Still uses solid backgrounds only. Hold empty space to open Settings.
+Version 0.9 combined the planned 0.4 and 0.5 features. It used solid backgrounds only. Hold empty space to open Settings.
 
 ### Profiles
 
@@ -25,7 +57,7 @@ Your existing setup becomes **Everyday**. In **Settings → Profiles**, create a
 
 ### Backup and restore
 
-Use **Settings → Backup and restore** to save a .still file with profiles, schedules, timer rules, imported fonts and appearance settings. The file is unencrypted and includes hidden app names and any Ignore phrase. Keep it private and restore only trusted backups. The file limit is 24 MB including up to 64 fonts. Restoring replaces settings and resets current timer counters. Usage reports, tracking preferences and Android permissions stay on the device. Temporary overrides are excluded.
+Use **Settings → Backup and restore** to save a .still file with profiles, schedules, timer rules, imported fonts and appearance settings. The 0.9 file is unencrypted and includes hidden app names and any Ignore phrase. Keep it private and restore only trusted backups. The file limit is 24 MB including up to 64 fonts. Restoring replaces settings and resets current timer counters. Usage reports, tracking preferences and Android permissions stay on the device. Temporary overrides are excluded.
 
 ## Changes in 0.3.0
 
@@ -84,13 +116,21 @@ javac -encoding UTF-8 -d build/checks app/src/main/java/in/stillhome/launcher/Bu
 java -cp build/checks in.stillhome.launcher.BudgetCheck
 java -cp build/checks in.stillhome.launcher.LauncherCheck
 java -cp build/checks in.stillhome.launcher.PolicyCheck
-javac -encoding UTF-8 -d build/checks checks/stubs/android/content/SharedPreferences.java app/src/main/java/in/stillhome/launcher/ProfileStore.java app/src/main/java/in/stillhome/launcher/ConfigFile.java checks/ProfileCheck.java
+javac -encoding UTF-8 -d build/checks checks/stubs/android/content/SharedPreferences.java app/src/main/java/in/stillhome/launcher/ProfileStore.java app/src/main/java/in/stillhome/launcher/ConfigFile.java app/src/main/java/in/stillhome/launcher/Scene.java app/src/main/java/in/stillhome/launcher/Softener.java app/src/main/java/in/stillhome/launcher/Vault.java checks/ProfileCheck.java checks/StableCheck.java
 java -cp build/checks in.stillhome.launcher.ProfileCheck
+java -cp build/checks in.stillhome.launcher.StableCheck
 ```
 
 The debug APK appears under app/build/outputs/apk/debug. A local debug build has a different signing identity from the provided preview. Switching between them requires uninstalling the old build, which erases preferences. Keep the previous launcher installed.
 
 ## Phone test checklist
+
+- Install over 0.9 and check the existing profile and active timers. Reboot and verify timer access, expiry, reset and profile switching.
+- Check wallpaper framing in both orientations, including very wide photos, locked positioning and foreground tracing. Switch to a second profile and verify that its wallpaper stays independent.
+- Try TalkBack, a large display font, handedness, lock and notification gestures, then revoke access. Verify PIN fallback, cancellation and re-locking after leaving Still.
+- Confirm single-result launch cancels when search is cleared. Test strict focus, holding Ignore and emergency access.
+- Import a 0.9 backup and restore a password-protected backup. Verify that an incorrect password leaves settings intact.
+- Compare idle battery use, scrolling, startup time and memory with and without tilt effects. Test battery saver.
 
 - Duplicate Everyday, change a favourite and a timer, then switch back. Verify separate counters, overlapping schedules and temporary focus expiry.
 - Try the smallest date size, a stacked clock and an imported font in both orientations. Verify the preview against Home.

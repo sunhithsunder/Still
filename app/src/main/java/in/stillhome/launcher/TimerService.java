@@ -14,6 +14,12 @@ import java.time.ZonedDateTime;
 /** All callbacks run on the main looper. No view contents are requested. */
 public class TimerService extends AccessibilityService {
     static boolean running;
+    private static TimerService live;
+    static boolean shortcut(boolean lock){
+        TimerService s=live;
+        if(s==null||lock&&Build.VERSION.SDK_INT<28)return false;
+        return s.performGlobalAction(lock?GLOBAL_ACTION_LOCK_SCREEN:GLOBAL_ACTION_NOTIFICATIONS);
+    }
     static String pending;
     static long pendingAt;
     private Timers t;
@@ -60,7 +66,7 @@ public class TimerService extends AccessibilityService {
         }
     };
     @Override protected void onServiceConnected(){
-        t=new Timers(this);profiles=new ProfileStore(t.p);
+        t=new Timers(this);profiles=new ProfileStore(t.p);profiles.sync();
         power=getSystemService(PowerManager.class);
         keyguard=getSystemService(KeyguardManager.class);
         IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);
@@ -71,7 +77,7 @@ public class TimerService extends AccessibilityService {
             else registerReceiver(screen,f);
             registered=true;
         }
-        running=true;
+        live=this;running=true;
     }
     private boolean unlocked(){return power.isInteractive()&&!keyguard.isKeyguardLocked();}
     @Override public void onAccessibilityEvent(AccessibilityEvent event){
@@ -175,7 +181,7 @@ public class TimerService extends AccessibilityService {
         pause();finishVisit();
         handler.removeCallbacks(transition);
         if(registered)unregisterReceiver(screen);
-        running=false;pending=null;
+        running=false;pending=null;live=null;
         super.onDestroy();
     }
 }

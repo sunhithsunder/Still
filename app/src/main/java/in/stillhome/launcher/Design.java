@@ -26,15 +26,15 @@ final class Design {
     Design(Home home){h=home;p=h.p;}
     void reset(){
         SharedPreferences.Editor edit=p.edit();
-        for(String key:RESET)edit.remove(key);
+        for(String key:p.getAll().keySet())if(Options.style(key))edit.remove(key);
         for(int i=0;i<PARTS.length;i++)for(String key:FIELDS)edit.remove(key+i);
         edit.apply();
     }
     int position(int i){return i==2?h.num("pos",2):h.num("pos"+i,i==3?2:0);}
     int gravity(int i){
-        return new int[]{Gravity.LEFT,Gravity.CENTER_HORIZONTAL,Gravity.RIGHT}[h.num("align"+i,h.num("align",0))];
+        return new int[]{Gravity.LEFT,Gravity.CENTER_HORIZONTAL,Gravity.RIGHT}[h.num("align"+i,h.num("hand",0)==0?h.num("align",0):h.num("hand",0)==1?0:2)];
     }
-    int colour(int i){return h.num("colour"+i,i==0 || i==2?h.fg:h.dim);}
+    int colour(int i){if(h.on("hc",false))return Scene.ink(background());return h.num("colour"+i,i==0 || i==2?h.fg:h.dim);}
     int background(){return h.num("canvas",h.bg);}
     static boolean light(int c){
         return Color.red(c)*299+Color.green(c)*587+Color.blue(c)*114>=155000;
@@ -53,13 +53,16 @@ final class Design {
         }
         if(face==null)face=Typeface.create(new String[]{"sans-serif","serif","monospace","sans-serif-light"}[
                 h.num("font"+i,h.num("font",0))],Typeface.NORMAL);
+        int weight=h.num("weight"+i,0);
+        if(weight!=0 && android.os.Build.VERSION.SDK_INT>=28)return Typeface.create(face,weight*100,false);
         return h.on("bold"+i,h.on("bold",false))?Typeface.create(face,Typeface.BOLD):face;
     }
     void style(TextView v,int i){
         v.setTypeface(face(i));v.setTextColor(colour(i));
         v.setGravity(Gravity.CENTER_VERTICAL|gravity(i));
         v.setLetterSpacing(h.num("letters"+i,i==2?h.num("letters",0):0)/100f);
-        v.setAlpha(h.num("opacity"+i,100)/100f);
+        v.setAlpha(h.on("hc",false)?1f:h.num("opacity"+i,100)/100f);
+        if(i!=2)h.extras.placement(v,i);
     }
     String format(){
         boolean full=h.on("24",true);
@@ -93,15 +96,15 @@ final class Design {
     }
     // The preview measures the real home layout in screen pixels, then scales it to fit.
     final class Preview extends FrameLayout {
-        LinearLayout content;
+        View content;
         Preview(){
             super(h);
             setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            setBackgroundColor(h.bg);
+            setBackgroundColor(h.walls.s.system()?Color.TRANSPARENT:h.bg);
         }
         @Override public boolean onInterceptTouchEvent(MotionEvent event){return true;}
-        @Override public boolean onTouchEvent(MotionEvent event){return true;}
+        @Override public boolean onTouchEvent(MotionEvent event){return h.walls.touch(event);}
         void repaint(){
             removeAllViews();
             LinearLayout old=h.box;
@@ -109,14 +112,15 @@ final class Design {
             int fg=h.fg,dim=h.dim;
             try{
                 drawing=true;
-                content=h.col();h.box=content;
+                h.box=h.col();content=h.box;
                 int margin=h.dp(h.num("margin",30));
                 content.setPadding(margin,h.dp(48),margin,h.dp(36));
-                content.setBackgroundColor(background());
+                if(!h.walls.enabled())content.setBackgroundColor(background());
                 if(p.contains("canvas")){
                     boolean pale=light(background());h.fg=pale?0xff20221f:0xfff2f2ef;h.dim=pale?0xff60645f:0xffa1a5a4;
                 }
                 populate();
+                if(h.walls.enabled())content=new Stage(h,h.box,true);
             }finally{
                 h.box=old;h.batteryText=battery;h.fg=fg;h.dim=dim;drawing=false;
             }
@@ -155,11 +159,12 @@ final class Design {
         if(preview!=null){preview.removeCallbacks(redrawPreview);preview.postOnAnimation(redrawPreview);}
     }
     void editor(){
-        LinearLayout all=h.col();all.setBackgroundColor(h.bg);
-        LinearLayout nav=new LinearLayout(h);
+        boolean wall=h.is("Wallpaper");
+        LinearLayout all=h.col();if(!h.walls.s.system())all.setBackgroundColor(h.bg);
+        LinearLayout nav=new LinearLayout(h);nav.setBackgroundColor(h.bg);
         TextView back=new TextView(h);h.ink(back,"Back",16,h.dim);back.setPadding(h.dp(20),0,h.dp(12),0);
         h.action(back,h::onBackPressed);nav.addView(back,new LinearLayout.LayoutParams(-2,h.dp(48)));
-        TextView now=new TextView(h);h.ink(now,"Live preview",18,h.fg);now.setGravity(Gravity.CENTER);
+        TextView now=new TextView(h);h.ink(now,wall?"Wallpaper":"Live preview",18,h.fg);now.setGravity(Gravity.CENTER);
         nav.addView(now,new LinearLayout.LayoutParams(0,h.dp(48),1));
         TextView done=new TextView(h);h.ink(done,"Home",16,h.accent);done.setPadding(h.dp(12),0,h.dp(20),0);
         h.action(done,h::root);nav.addView(done,new LinearLayout.LayoutParams(-2,h.dp(48)));
@@ -169,14 +174,16 @@ final class Design {
         all.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         preview=new Preview();
         body.addView(preview,new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,wide?.38f:.42f));
-        LinearLayout panel=h.col();body.addView(panel,new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,wide?.62f:.58f));
+        LinearLayout panel=h.col();panel.setBackgroundColor(h.bg);body.addView(panel,new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,wide?.62f:.58f));
         LinearLayout tabs=new LinearLayout(h);
-        for(int i=0;i<4;i++){
+        String[] names=wall?Walls.TABS:PARTS;
+        int current=wall?h.walls.tab:part;
+        for(int i=0;i<names.length;i++){
             final int idx=i;
-            TextView v=new TextView(h);h.ink(v,PARTS[i],15,part==i?h.accent:h.dim);
-            v.setGravity(Gravity.CENTER);
-            if(part==i)v.setTypeface(v.getTypeface(),Typeface.BOLD);
-            h.action(v,()->{part=idx;h.route().scroll=0;h.render();});
+            TextView v=new TextView(h);h.ink(v,names[i],wall?14:15,current==i?h.accent:h.dim);
+            v.setGravity(Gravity.CENTER);v.setSelected(current==i);
+            if(current==i)v.setTypeface(v.getTypeface(),Typeface.BOLD);
+            h.action(v,()->{if(wall){h.walls.tracing=false;h.walls.tab=idx;}else part=idx;h.route().scroll=0;h.render();});
             tabs.addView(v,new LinearLayout.LayoutParams(0,h.dp(48),1));
         }
         panel.addView(tabs);
@@ -184,6 +191,12 @@ final class Design {
         h.setContentView(all);
         h.box.setPadding(h.dp(24),0,h.dp(24),h.dp(32));
         preview.repaint();
+        if(wall){
+            h.walls.controls();
+            ScrollView panelScroll=h.scroll;int top=h.route().scroll;
+            if(top>0)panelScroll.post(()->panelScroll.scrollTo(0,top));
+            return;
+        }
         if(h.num("mode",0)==1)h.link("Leave Blank mode to preview",()->{h.put("mode",2);h.redraw();});
         if(part==2 && h.fav.isEmpty())h.link("Choose favourites",()->h.go("Favourites"));
         if(!h.on(VISIBLE[part],part!=3))h.link("Show "+PARTS[part].toLowerCase(Locale.ROOT),()->{
@@ -196,16 +209,21 @@ final class Design {
         if(part==1)h.choice("Date format","format",Home.days,0);
         fontPicker(part);
         h.toggle("Bold","bold"+part,h.on("bold",false));
+        if(android.os.Build.VERSION.SDK_INT>=28)h.choice("Font weight","weight"+part,new String[]{"Use bold setting","100","200","300","400","500","600","700","800","900"},0);
         h.choice("Alignment","align"+part,Home.aligns,h.num("align",0));
         h.choice("Position",part==2?"pos":"pos"+part,Home.positions,part>=2?2:0);
+        h.slider("Horizontal offset (dp)","offsetX"+part,-120,120,0,false);
+        h.slider("Vertical offset (dp)","offsetY"+part,-180,180,0,false);
         h.slider("Size",SIZE[part],LOW[part],HIGH[part],DEFAULT[part],false);
         h.slider("Opacity (%)","opacity"+part,5,100,100,false);
         h.slider("Letter spacing","letters"+part,-4,14,part==2?h.num("letters",0):0,false);
         swatches("Text colour","colour"+part,colour(part));
-        swatches("Solid background","canvas",background());
+        if(!h.walls.enabled())swatches("Solid background","canvas",background());
+        h.link("Wallpaper",()->h.go("Wallpaper"));
         h.link("Reset "+PARTS[part].toLowerCase(Locale.ROOT)+" style",()->{
             SharedPreferences.Editor e=p.edit().remove(SIZE[part]);
             for(String field:FIELDS)e.remove(field+part);
+            e.remove("weight"+part).remove("offsetX"+part).remove("offsetY"+part);
             if(part==2)e.remove("pos");
             if(part==0)e.remove("clockStyle");
             e.apply();h.redraw();

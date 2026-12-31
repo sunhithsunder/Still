@@ -85,7 +85,7 @@ public class ProfileCheck {
         bad(file,"active","missing");bad(file,"theme",9);bad(file,"fav",5);bad(file,"pos",3);
         bad(file,"file0","../x");bad(file,"from."+work,1440);bad(file,"stats",true);
         bad(file,"slot."+work+".auto",true);bad(file,"slot."+work+".used:a",1);
-        bad(file,"gesture0",9);bad(file,"opacity2",0);bad(file,"type../bad","path");
+        bad(file,"gesture0",11);bad(file,"opacity2",0);bad(file,"type../bad","path");
         System.out.println(checks+" profile and backup checks passed");
     }
 }

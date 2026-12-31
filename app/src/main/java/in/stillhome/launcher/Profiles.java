@@ -103,7 +103,7 @@ final class Profiles {
         h.row("Schedule",summary(id).isEmpty()?"Off":summary(id),()->h.go("Profile schedule",id));
         h.section("Customise");
         if(active){
-            for(String page:new String[]{"Favourites","Hidden apps","Apps","App timers","Visibility"})
+            for(String page:new String[]{"Favourites","Hidden apps","Apps","App timers","Visibility","Wallpaper"})
                 h.link(page,()->h.go(page));
         }else h.hint("Activate this profile to edit its apps, visibility and limits.");
         h.link("Rename",()->h.input("Profile name",store.name(id),false,s->{
@@ -115,7 +115,7 @@ final class Profiles {
         if(!active&&!id.equals(ProfileStore.DEFAULT))
             h.link("Delete profile",()->h.confirm("Delete "+store.name(id)+"?",
                 "Its layout, schedule and timer limits will be removed.","Delete",()->{
-                store.remove(id);schedule();h.onBackPressed();
+                store.remove(id);h.walls.cleanup();schedule();h.onBackPressed();
             }));
     }
     void edit(String id){

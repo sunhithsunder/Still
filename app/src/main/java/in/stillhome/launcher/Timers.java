@@ -150,6 +150,10 @@ final class Timers {
     }
     boolean grant(String pkg,int minutes){
         if(!allow(pkg,minutes)||!timed(pkg))return false;
+        return extend(pkg,minutes);
+    }
+    void emergency(String pkg){if(timed(pkg))extend(pkg,5);}
+    private boolean extend(String pkg,int minutes){
         long day=today();
         SharedPreferences.Editor e=counters(pkg,day);
         if(minutes==0){Budget b=state(pkg,day);b.paused=true;write(e,pkg,b);}
