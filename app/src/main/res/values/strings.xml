@@ -1,0 +1,9 @@
+<resources>
+    <string name="service_description">Still uses window changes to time selected apps while the screen is on and unlocked. When a limit expires, Still returns you to Home. Usage stays on this device. You can turn this off at any time.</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorAccent">#99B8AA</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
