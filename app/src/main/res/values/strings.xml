@@ -1,5 +1,5 @@
 <resources>
-    <string name="service_description">Still uses window changes to time selected apps while the screen is on and unlocked. When a limit expires, Still returns you to Home. Usage stays on this device. You can turn this off at any time.</string>
+    <string name="service_description">Still uses window changes to time selected apps and return you home at your limits. Optional screen time counts app usage and unlocks. Optional Ignore history records daily totals. All data stays on your phone. Disable access here at any time.</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#000000</item>

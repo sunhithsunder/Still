@@ -54,6 +54,8 @@ public class Home extends Activity {
     final ArrayList<Route> stack=new ArrayList<>();
     SharedPreferences p;
     Timers t;
+    Wellbeing wellbeing;
+    CountDownTimer waiting;
     PackageManager pm;
     int fg,bg,dim,accent,small,align,dialogStyle;
     Typeface face;
@@ -85,7 +87,7 @@ public class Home extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        pm=getPackageManager(); t=new Timers(this); p=t.p;
+        pm=getPackageManager(); t=new Timers(this); p=t.p;wellbeing=new Wellbeing(this);
         IntentFilter filter=new IntentFilter();
         filter.addAction(Intent.ACTION_PACKAGE_ADDED);
         filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -135,6 +137,15 @@ public class Home extends Activity {
         if(dirty)loadApps();
         handler.postDelayed(pulse,30000);
     }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==303){
+            boolean enabled=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED;
+            p.edit().putBoolean("notify",enabled).apply();
+            if(!enabled)say("Still will use brief on-screen warnings.");
+            if(active && is("App timers"))redraw();
+        }
+    }
     boolean resumeBlock(){
         String pkg=TimerService.pending;
         TimerService.pending=null;
@@ -151,6 +162,7 @@ public class Home extends Activity {
         handler.removeCallbacks(pulse);handler.removeCallbacks(reload);super.onPause();
     }
     @Override protected void onDestroy(){
+        if(waiting!=null)waiting.cancel();
         unregisterReceiver(packages);
         loader.shutdownNow();handler.removeCallbacksAndMessages(null);
         if(modal!=null)modal.dismiss();super.onDestroy();
@@ -159,10 +171,10 @@ public class Home extends Activity {
         public void run(){
             if(!active)return;
             if(batteryText!=null)updateBattery();
-            if(loaded && shownDay!=t.today()){
-                if(is("Time")&&!t.blocked(route().arg))root();
-                else if(is("All apps")){shownDay=t.today();adapter.notifyDataSetChanged();}
-                else if(is("Home")||is("Timer")||is("App timers"))redraw();
+            if(loaded && is("Time") && !t.blocked(route().arg)){root();}
+            else if(loaded && shownDay!=t.today()){
+                if(is("All apps")){shownDay=t.today();adapter.notifyDataSetChanged();}
+                else if(is("Home")||is("Timer")||is("App timers")||is("Shared timer")||is("Shared timers")||is("Screen time")||is("Ignore history"))redraw();
             }
             handler.postDelayed(this,30000);
         }
@@ -306,6 +318,7 @@ public class Home extends Activity {
     void title(String s){TextView a=text(s,34,fg);a.setLetterSpacing(-.035f);space(24);}
     void render(){
         if(isFinishing() || isDestroyed())return;
+        if(waiting!=null){waiting.cancel();waiting=null;}
         tracking=false;priorTap=0;shownDay=t.today();
         batteryText=null;list=null;adapter=null;clearSearch=null;
         if(search!=null){
@@ -340,9 +353,9 @@ public class Home extends Activity {
             case "Favourites":favourites();break;
             case "Apps":case "Hidden apps":case "Add timer":case "Choose app":case "Add favourite":picker(page,id);break;
             case "App":options(id);break;
-            case "App timers":timers();break;
-            case "Timer":timer(id);break;
-            case "Time":expired(id);break;
+            case "App timers":case "Timer":case "Time":case "Digital wellbeing":
+            case "Shared timers":case "Shared timer":case "Block schedule":case "Daily schedule":
+            case "Ignore settings":case "Ignore history":case "Screen time":wellbeing.show(page,id);break;
             case "Advanced":advanced();break;
         }
         ScrollView s=scroll;int pos=route().scroll;
@@ -416,7 +429,7 @@ public class Home extends Activity {
     void favourite(Entry a){
         boolean blocked=t.blocked(a.pkg);
         String extra="";
-        if(on("indicators",false)&&t.limit(a.pkg)>0)extra="   ·   "+remaining(a.pkg);
+        if(on("indicators",false)&&t.timed(a.pkg))extra="   ·   "+remaining(a.pkg);
         int size=num("size",23),color=blocked?small:fg;
         TextView v=new FavouriteLabel(this);
         {
@@ -614,7 +627,7 @@ public class Home extends Activity {
             int m=dp(26);
             if(row instanceof Entry){
                 Entry a=(Entry)row;
-                String extra=on("indicators",false)&&t.limit(a.pkg)>0?"   ·   "+remaining(a.pkg):"";
+                String extra=on("indicators",false)&&t.timed(a.pkg)?"   ·   "+remaining(a.pkg):"";
                 ink(v,a.name+extra,num("size",23),t.blocked(a.pkg)?small:fg);
                 int pad=dp(num("space",12));
                 v.setPadding(m,pad,m,pad);v.setMinHeight(dp(48));
@@ -724,7 +737,7 @@ public class Home extends Activity {
         section("Personalise");
         for(String n:new String[]{"Appearance","Home screen","Visibility","Gestures"})link(n,()->go(n));
         section("Manage");
-        for(String n:new String[]{"Favourites","Apps","Hidden apps","App timers","Advanced"})link(n,()->go(n));
+        for(String n:new String[]{"Favourites","Apps","Hidden apps","App timers","Digital wellbeing","Screen time","Advanced"})link(n,()->go(n));
         space(26);link("Back to home",this::root);
         if(!isDefault())link("Set as default launcher",this::makeDefault);
     }
@@ -810,14 +823,14 @@ public class Home extends Activity {
             String pkg=a.pkg;
             boolean hidden=on("hide:"+pkg,false);
             if(is("Hidden apps")&&!hidden || is("Add favourite")&&(fav.contains(pkg)||hidden)
-                ||is("Add timer")&&(t.exempt.contains(pkg)||t.limit(pkg)>0)||is("Choose app")&&hidden)continue;
+                ||is("Add timer")&&(t.exempt.contains(pkg)||t.personal(pkg))||is("Choose app")&&hidden)continue;
             count++;
             row(a.name,hidden?"Hidden":null,()->{
                 switch(page){
                     case "Hidden apps":p.edit().remove("hide:"+pkg).apply();redraw();break;
                     case "Add favourite":fav.add(pkg);saveFav();onBackPressed();break;
                     case "Choose app":p.edit().putString("target"+arg,pkg).putInt("gesture"+arg,7).apply();onBackPressed();break;
-                    case "Add timer":editLimit(pkg);break;
+                    case "Add timer":stack.remove(stack.size()-1);stack.add(new Route("Timer",pkg));render();break;
                     default:go("App",pkg);
                 }
             });
@@ -841,7 +854,7 @@ public class Home extends Activity {
             redraw();
         });
         toggle("Exclude from search","exclude:"+pkg,false);
-        if(!t.exempt.contains(pkg))link(t.limit(pkg)>0?"Manage timer":"Set timer",()->go("Timer",pkg));
+        if(!t.exempt.contains(pkg))link(t.timed(pkg)?"Manage timer":"Set timer",()->go("Timer",pkg));
         link("Android app info",()->external(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+pkg))));
     }
 
@@ -849,102 +862,16 @@ public class Home extends Activity {
         long s=Math.max(0,ms/1000);
         return s<60?s+" sec":s<3600?s/60+" min":s/3600+" h "+s/60%60+" min";
     }
-    String remaining(String pkg){
-        long r=t.state(pkg).remaining(t.limit(pkg));
-        return r==Long.MAX_VALUE?"Paused":r==0?"Time’s up":duration(r)+" left";
-    }
+    String remaining(String pkg){return wellbeing.remaining(pkg);}
     void service(){
         if(!isDefault())link("Make Still your home",this::makeDefault);
         row("Timer access",TimerService.running?"On":"Off",()->{
             if(TimerService.running)external(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             else confirm("Allow timer access?",
-                "Still uses Android Accessibility to see which app becomes active, count time in selected apps and return you home when a limit expires. It does not read screen contents or send data off this phone.\n\nEnable Still app timers in Accessibility settings. You can turn it off there anytime.",
+                "Still uses Android Accessibility to detect the active app, count time in selected apps and return you home at your limits. Optional screen time records app usage and unlocks. Optional Ignore history records daily totals. It does not read screen contents or send data off this phone.\n\nEnable Still app timers in Accessibility settings. You can turn it off there anytime.",
                 "Open settings",()->external(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         });
         if(!TimerService.running)hint("Timers won’t count usage or interrupt other apps until you enable access.");
-    }
-    void timers(){
-        service();
-        section("Daily limits");
-        ArrayList<String> keys=new ArrayList<>();
-        for(String key:p.getAll().keySet())if(key.startsWith("limit:"))keys.add(key.substring(6));
-        keys.sort((a,b)->label(a).compareToIgnoreCase(label(b)));
-        if(keys.isEmpty())hint("No limits yet. Add a timer here or hold an app name in the drawer.");
-        for(String pkg:keys)row(label(pkg),remaining(pkg),()->go("Timer",pkg));
-        link("Add timer",()->go("Add timer"));
-        section("Preferences");
-        choice("Expiry warning","warn",new String[]{"Off","1 minute","5 minutes"},1);
-        String[] hours=new String[24];
-        for(int i=0;i<24;i++)hours[i]=String.format(Locale.US,"%02d:00",i);
-        choice("Daily reset","reset",hours,0);
-        choice("Ignore delay","delay",new String[]{"None","5 seconds","10 seconds","30 seconds"},0);
-        hint("Time counts across visits while the app is in use. Changing the reset hour may start a new day.");
-    }
-    interface Minutes {void set(int m);}
-    void minutes(int initial,Minutes r){
-        input("Minutes · 1 to 1440",""+initial,true,s->{
-            int n;
-            try{n=Integer.parseInt(s);}catch(NumberFormatException bad){return false;}
-            if(n<1||n>1440)return false;
-            r.set(n);return true;
-        });
-    }
-    void editLimit(String pkg){
-        minutes(t.limit(pkg)==0?30:t.limit(pkg),n->{
-            t.set(pkg,n);
-            if(is("Add timer"))onBackPressed();else redraw();
-        });
-    }
-    void timer(String pkg){
-        service();int min=t.limit(pkg);
-        if(min==0){link("Set daily limit",()->editLimit(pkg));return;}
-        Budget b=t.state(pkg);
-        section("Today");
-        text(remaining(pkg),26,fg);space(8);
-        hint(duration(b.used)+" used today"+(b.extra>0?"   ·   "+duration(b.extra)+" extra":""));
-        row("Edit daily limit",min+" min",()->editLimit(pkg));
-        link(b.paused?"Resume timer":"Pause for today",()->{
-            Budget now=t.state(pkg);now.paused=!now.paused;t.save(pkg,now);redraw();
-        });
-        link("Delete timer",()->confirm("Delete timer?",label(pkg)+" will no longer have a daily limit.","Delete",()->{
-            t.remove(pkg);
-            while(stack.size()>1&&(is("Timer")||is("Time")))stack.remove(stack.size()-1);
-            render();
-        }));
-    }
-    void expired(String pkg){
-        flex();title("Time’s up.");
-        text(label(pkg),24,fg);space(8);
-        hint("You’ve spent "+duration(t.state(pkg).used)+" here today.\nResets at "+String.format(Locale.US,"%02d:00",num("reset",0))+".");
-        space(28);
-        TextView home=text("Go home",22,accent);home.setMinHeight(dp(60));action(home,this::root);
-        TextView ignore=text("Ignore",16,dim);ignore.setMinHeight(dp(48));
-        action(ignore,()->{
-            int delay=new int[]{0,5,10,30}[num("delay",0)];
-            if(delay==0){ignoreMenu(pkg);return;}
-            ignore.setEnabled(false);
-            new CountDownTimer(delay*1000,500){
-                public void onTick(long ms){ignore.setText("Ignore in "+((ms+999)/1000)+"s");}
-                public void onFinish(){
-                    ignore.setEnabled(true);ignore.setText("Ignore");
-                    if(active && ignore.isAttachedToWindow() && is("Time"))ignoreMenu(pkg);
-                }
-            }.start();
-        });
-        flex();
-        TextView manage=text("Manage timer",14,dim);manage.setMinHeight(dp(48));action(manage,()->go("Timer",pkg));
-    }
-    void ignoreMenu(String pkg){
-        menu("Ignore",new String[]{"5 minutes","10 minutes","15 minutes","Custom duration","For today"},-1,i->{
-            if(i==3)minutes(20,m->grant(pkg,m));
-            else grant(pkg,i==4?0:(i+1)*5);
-        });
-    }
-    void grant(String pkg,int minutes){
-        if(t.blocked(pkg)){
-            Budget b=t.state(pkg);b.ignore(t.limit(pkg),minutes);t.save(pkg,b);
-        }
-        open(find(pkg));
     }
     void advanced(){
         row("Default home",isDefault()?"Still":"Change",this::makeDefault);
@@ -955,10 +882,11 @@ public class Home extends Activity {
             e.apply();redraw();
         }));
         link("Reset Still",()->confirm("Reset Still?","This clears your settings, favourites, app timers and usage. Installed apps stay on your phone.","Reset",()->{
-            p.edit().clear().apply();indexApps();stack.subList(1,stack.size()).clear();go("Welcome");
+            t.journal.data.edit().clear().apply();p.edit().clear().apply();indexApps();stack.subList(1,stack.size()).clear();go("Welcome");
         }));
         section("About");
         hint("Still  "+BuildConfig.VERSION_NAME+"\nOffline launcher for Android. Settings and timer data stay on your phone.");
     }
 }
+
 

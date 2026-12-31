@@ -1,8 +1,24 @@
-# Still 0.2.0
+# Still 0.3.0
 
 Still is a text-only Android home launcher. It uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
 
 [Download the latest APK from Releases](https://github.com/sunhithsunder/Still/releases/latest). Install over the previous signed version to keep your settings.
+
+## Changes in 0.3.0
+
+Open **Settings → Digital wellbeing**. New rules and tracking are opt-in. You can keep using Still with just the existing home screen.
+
+- **App timers** supports daily allowances by weekday, weekly budgets, session lengths, cooldowns, daily open counts and recurring blocks. Pick days and start and end times for a block. A Monday block from 22:00 to 07:00 ends on Tuesday morning. Block times use the phone’s local clock. Daily limits follow the chosen reset hour. Weekly limits reset on Monday at that hour.
+- **Shared timers** lets you create a named daily allowance for several apps. Add members using Choose apps. An app belongs to at most one group. Usage counts toward both individual and shared limits from the time the app joins. The first applicable limit wins. Delete a group to keep just the individual timers.
+- **Session limits** count active time between visits. A cooldown starts each time you leave an app, even if you leave early. Adding a session limit initially sets a five-minute cooldown when none is set. You can adjust it or turn it off. The final permitted open remains usable. An additional visit is blocked.
+- **Ignore settings** lets you cap extensions and minutes per app per day, disable Ignore for today, or require a phrase. Progressive delays run for 5, 15, 30, 60 and then 120 seconds. A minute cap disables all-day overrides. A temporary override applies to one app, including when its shared budget is exhausted. It does not extend time for other group members. Time used still counts toward budgets.
+- **Manage limits** in bulk, pause all until reset, or delete all after confirmation. Choose a custom expiry message, daily percentages and warnings at 1, 5, 10 or 15 minutes. Android notifications are optional. Android 13 and later ask for notification permission when you switch them on. Brief on-screen warnings remain the default.
+
+## Local reports
+
+**Screen time** and **Ignore history** are independent. They start when enabled and do not import earlier activity. Each dashboard shows today, the current week or the current month. Tracking uses the existing timer service. Screen time estimates foreground use for launcher apps outside the exemption list. Unlock counts use Android user-present events. App switches and overlays may affect these estimates.
+
+Ignore history shows recorded time for timed apps, extensions granted, minutes actually used during timed extensions and confirmed ignores. An all-day override counts as one Ignore. A reached limit is counted once per app per day. Daily aggregates are stored locally. When recording, Still prunes data older than 31 days. Turning tracking off stops collection. You can clear each report independently. Daily counters needed to enforce a cap are separate from the reports.
 
 ## Changes in 0.2.0
 
@@ -27,9 +43,9 @@ Home favourites respond to taps and long presses only across the width of the ap
 
 Choose Settings → App timers. For live limits, set Still as Home and enable **Still app timers** under Android Accessibility after reviewing the in-app explanation. This is optional. If the phone does not allow this access, leave it disabled. Without it, Still cannot track active use or interrupt other apps.
 
-The service observes package names in window-change events. It counts elapsed time for timed packages while the display is interactive and unlocked. It does not request access to the view hierarchy. It keeps daily totals and settings in local app preferences. Android backup is disabled. Delete a timer to clear that app’s limit, usage and extra time. Reset Still clears all preferences. Disable the service in Android Accessibility to stop monitoring entirely.
+The service observes package names in window-change events. It counts elapsed time for timed packages while the display is interactive and unlocked. It does not request access to the view hierarchy. It keeps daily totals and settings in local app preferences. Android backup is disabled. Deleting an individual timer removes its limits and counters. Shared limits and separately saved reports remain until you remove them. Reset Still clears all preferences. Disable the service in Android Accessibility to stop monitoring entirely.
 
-At expiry, Still requests the Android Home action. It cannot terminate another app, stop background sound, or guarantee a block. **Ignore** grants extra active minutes or pauses enforcement until the next daily reset. **Manage timer** lets you edit, pause or delete a limit. Editing keeps used time and clears temporary extensions.
+At expiry, Still requests the Android Home action. It cannot terminate another app, stop background sound, or guarantee a block. **Ignore** grants extra active minutes or pauses enforcement until the next daily reset. **Manage timer** lets you edit, pause or delete a limit. Editing the base daily limit keeps used time and clears temporary extensions.
 
 This is a personal reminder. Recents, links, split screen, system overlays, vendor power management and screen locking can affect timing or show an app briefly. The service can be disabled at any time. Some phones restrict accessibility access for sideloaded apps. Primary dialler, system Settings and Home are excluded from the timer picker. App hiding is cosmetic. The drawer uses one launcher entry per package for the current user.
 
@@ -41,14 +57,21 @@ Windows PowerShell
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
-javac -encoding UTF-8 -d build/checks app/src/main/java/in/stillhome/launcher/Budget.java app/src/main/java/in/stillhome/launcher/LauncherRules.java checks/BudgetCheck.java checks/LauncherCheck.java
+javac -encoding UTF-8 -d build/checks app/src/main/java/in/stillhome/launcher/Budget.java app/src/main/java/in/stillhome/launcher/LauncherRules.java app/src/main/java/in/stillhome/launcher/Policy.java checks/BudgetCheck.java checks/LauncherCheck.java checks/PolicyCheck.java
 java -cp build/checks in.stillhome.launcher.BudgetCheck
 java -cp build/checks in.stillhome.launcher.LauncherCheck
+java -cp build/checks in.stillhome.launcher.PolicyCheck
 ```
 
 The debug APK appears under app/build/outputs/apk/debug. A local debug build has a different signing identity from the provided preview. Switching between them requires uninstalling the old build, which erases preferences. Keep the previous launcher installed.
 
 ## Phone test checklist
+
+- Update from the signed 0.2.0 APK with existing timers. Check that favourites, aliases and remaining time are retained.
+- Create a shared limit on two apps. Exhaust it across both, then Ignore on only one app. Verify the other remains restricted.
+- Try an overnight block, a session with cooldown, a daily open cap and a Monday weekly reset.
+- Enable each dashboard independently. Check that disabling collection stops new totals and that clearing a report does not reset caps.
+- Check the optional warning both with and without Android notification permission.
 
 - Check the default Home action, Back, screen rotation and lock/unlock.
 - Test low, normal and high swipe sensitivity. Check diagonal drags and verify the drawer scrolls back to the top before it dismisses.
@@ -63,7 +86,3 @@ The debug APK appears under app/build/outputs/apk/debug. A local debug build has
 - Turn the service off and check the access status. Switch back to the previous home app.
 
 The JVM tests cover budgets, timer scheduling, search and gesture decisions. They do not simulate Android window events or real touch dispatch.
-
-## Scope of this release
-
-Includes appearance, visibility, favourites, app management, gestures, individual daily timers, warnings, Ignore, reset hour and launcher selection. Future work includes shared limits, weekday schedules, focus profiles, music controls and settings export.

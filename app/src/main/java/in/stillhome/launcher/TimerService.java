@@ -2,24 +2,27 @@ package in.stillhome.launcher;
 
 import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.*;
 import android.os.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
 import java.time.ZonedDateTime;
 
-/** All callbacks run on the service's main looper. Only timed packages are retained. */
+/** All callbacks run on the main looper. No view contents are requested. */
 public class TimerService extends AccessibilityService {
     static boolean running;
     static String pending;
     static long pendingAt;
     private Timers t;
     private String current;
+    private boolean entered,registered;
     private long last=-1;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private PowerManager power;
     private KeyguardManager keyguard;
-    private boolean registered;
     private final Runnable checkpoint=()->{
         if(!unlocked())pause();
         else account(true);
@@ -27,7 +30,11 @@ public class TimerService extends AccessibilityService {
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))pause();
-            else if(current!=null && last<0 && unlocked())start();
+            else{
+                if(Intent.ACTION_USER_PRESENT.equals(i.getAction()) && t.p.getBoolean("stats",false))
+                    t.journal.add(Journal.UNLOCK,t.today(),"",1);
+                if(current!=null && last<0 && unlocked())start();
+            }
         }
     };
     @Override protected void onServiceConnected(){
@@ -53,9 +60,14 @@ public class TimerService extends AccessibilityService {
             if(last<0)start();
             return;
         }
-        pause();
-        current=t.limit(pkg)>0?pkg:null;
-        if(current!=null)start();
+        pause();finishVisit();
+        if(t.exempt.contains(pkg))return;
+        boolean timed=t.timed(pkg);
+        if(!timed && (!t.p.getBoolean("stats",false) ||
+                getPackageManager().getLaunchIntentForPackage(pkg)==null))return;
+        current=pkg;
+        if(timed && t.blocked(pkg)){interruptVisit();return;}
+        t.enter(pkg);entered=true;start();
     }
     private void start(){
         last=SystemClock.elapsedRealtime();
@@ -66,42 +78,74 @@ public class TimerService extends AccessibilityService {
         if(current!=null && last>=0)account(false);
         last=-1;
     }
+    private void finishVisit(){
+        if(current!=null && t.p.getBoolean("notify",false))getSystemService(NotificationManager.class).cancel(303);
+        if(entered && current!=null)t.leave(current);
+        current=null;entered=false;last=-1;
+    }
+    private void interruptVisit(){
+        pending=current;pendingAt=SystemClock.elapsedRealtime();t.hit(current);
+        if(performGlobalAction(GLOBAL_ACTION_HOME))finishVisit();
+        else{
+            pending=null;
+            handler.postDelayed(checkpoint,1000);
+        }
+    }
     private void account(boolean enforce){
-        if(current==null || last<0)return;
-        int min=t.limit(current);
-        if(min==0){current=null;last=-1;return;}
-        long now=SystemClock.elapsedRealtime();
-        ZonedDateTime wall=ZonedDateTime.now();
-        int reset=t.p.getInt("reset",0);
-        long delta=Budget.interval(last,now,wall,reset);
-        last=now;
-        Budget b=t.state(current);
-        long before=b.remaining(min);
-        b.tick(Budget.day(wall,reset),delta,true);
-        if(delta>0)t.save(current,b);
-        if(!enforce)return;
-        long left=b.remaining(min);
-        int choice=t.p.getInt("warn",1);
-        long threshold=choice==1?Budget.MINUTE:choice==2?5*Budget.MINUTE:0;
-        if(left==0){
-            pending=current;pendingAt=now;
-            if(performGlobalAction(GLOBAL_ACTION_HOME)){
-                current=null;last=-1;
-            }else{
-                pending=null;
-                handler.postDelayed(checkpoint,1000);
-            }
+        if(current==null)return;
+        if(!entered){
+            if(enforce && t.blocked(current))interruptVisit();
+            else if(enforce){t.enter(current);entered=true;start();}
             return;
         }
-        if(before>threshold && left<=threshold)
-            Toast.makeText(this,threshold==Budget.MINUTE?"One minute left":"Five minutes left",Toast.LENGTH_SHORT).show();
-        handler.postDelayed(checkpoint,Budget.nextCheck(left,threshold));
+        if(last<0)return;
+        long now=SystemClock.elapsedRealtime();
+        ZonedDateTime wall=ZonedDateTime.now();
+        int reset=t.n("reset");
+        long delta=Budget.interval(last,now,wall,reset);
+        last=now;
+        boolean timed=t.timed(current);
+        Policy.Gate before=timed?t.policy(current,wall).evaluate(true):new Policy.Gate();
+        t.charge(current,delta,Budget.day(wall,reset));
+        if(!enforce)return;
+        if(!timed && !t.p.getBoolean("stats",false)){finishVisit();return;}
+        Policy rule=timed?t.policy(current,wall):new Policy();
+        Policy.Gate result=rule.evaluate(true);
+        if(result.blocked()){interruptVisit();return;}
+        int choice=t.p.getInt("warn",1);
+        long threshold=new long[]{0,1,5,10,15}[choice]*Policy.MIN;
+        if(before.left>threshold && result.left<=threshold && before.reason==result.reason){
+            String name="App";
+            try{name=getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(current,0)).toString();}
+            catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+            warn(name,threshold/Policy.MIN);
+        }
+        long delay=Budget.nextCheck(result.left,threshold);
+        if(!rule.paused && rule.pass==0)delay=Math.min(delay,rule.scheduled);
+        handler.postDelayed(checkpoint,Math.max(1,delay));
+    }
+    private void warn(String name,long minutes){
+        String msg=minutes+" min left";
+        NotificationManager nm=getSystemService(NotificationManager.class);
+        if(t.p.getBoolean("notify",false) && nm.areNotificationsEnabled()){
+            try{
+                String channel="timer-warnings";
+                nm.createNotificationChannel(new NotificationChannel(channel,"Timer warnings",
+                    NotificationManager.IMPORTANCE_LOW));
+                if(nm.getNotificationChannel(channel).getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+                nm.notify(303,new Notification.Builder(this,channel).setSmallIcon(R.drawable.timer_alert)
+                    .setContentTitle(name).setContentText(msg).setVisibility(Notification.VISIBILITY_SECRET)
+                    .setTimeoutAfter(30000).setOnlyAlertOnce(true).build());
+                return;
+            }catch(SecurityException denied){/* Permission changed while the app was open. */}
+        }
+        Toast.makeText(this,name+" · "+msg,Toast.LENGTH_SHORT).show();
     }
     @Override public void onInterrupt(){}
     @Override public void onDestroy(){
-        pause();
+        pause();finishVisit();
         if(registered)unregisterReceiver(screen);
-        running=false;pending=null;current=null;
+        running=false;pending=null;
         super.onDestroy();
     }
 }
