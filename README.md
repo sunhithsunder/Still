@@ -1,6 +1,16 @@
-# Still 0.1.1
+# Still 0.2.0
 
-Still is a text-only Android home launcher. This preview uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
+Still is a text-only Android home launcher. It uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
+
+[Download the latest APK from Releases](https://github.com/sunhithsunder/Still/releases/latest). Install over the previous signed version to keep your settings.
+
+## Changes in 0.2.0
+
+- The launcher loads installed apps in the background and reuses its list on return to Home. Package changes refresh it automatically. Settings → Apps → Refresh apps provides a manual fallback.
+- The drawer reuses rows while you scroll. Search prioritises exact names, then prefixes, then other matches. It recognises original names, aliases and accented Latin characters. Clear removes the search text. Back clears a query before closing the drawer.
+- Settings → Gestures adds three levels of swipe sensitivity and optional haptics. Diagonal drags no longer trigger directional shortcuts. Double taps start on empty space. Swipe down to close the drawer from the top of the list.
+- Home keeps the name-only tap targets from 0.1.1 and uses smaller timer labels. Battery updates leave the rest of the screen in place.
+- Timers save progress on app switches and screen-off events. During continuous use, they check every 15 seconds or earlier for a warning or expiry. An abrupt process kill can lose the time since the last checkpoint. Time before the daily reset does not count toward the next day.
 
 ## Changes in 0.1.1
 
@@ -31,8 +41,9 @@ Windows PowerShell
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
-javac -d build/checks app/src/main/java/in/stillhome/launcher/Budget.java checks/BudgetCheck.java
+javac -encoding UTF-8 -d build/checks app/src/main/java/in/stillhome/launcher/Budget.java app/src/main/java/in/stillhome/launcher/LauncherRules.java checks/BudgetCheck.java checks/LauncherCheck.java
 java -cp build/checks in.stillhome.launcher.BudgetCheck
+java -cp build/checks in.stillhome.launcher.LauncherCheck
 ```
 
 The debug APK appears under app/build/outputs/apk/debug. A local debug build has a different signing identity from the provided preview. Switching between them requires uninstalling the old build, which erases preferences. Keep the previous launcher installed.
@@ -40,6 +51,8 @@ The debug APK appears under app/build/outputs/apk/debug. A local debug build has
 ## Phone test checklist
 
 - Check the default Home action, Back, screen rotation and lock/unlock.
+- Test low, normal and high swipe sensitivity. Check diagonal drags and verify the drawer scrolls back to the top before it dismisses.
+- Try search by exact alias, original name and prefix. Open an app's options, go back and check the query and scroll position. Install or remove an app and check the drawer.
 - Hide everything in Blank mode. Verify long press → Settings and swipe up → All apps.
 - Check a short favourite at left, centre and right alignment. Tap the name, then the space beside it. Only the name should open the app. Hold the name for app options and hold empty space for Settings.
 - Repeat with letter spacing, a long name that wraps and a timer indicator. Tap the short line's empty area and the timer. Neither should launch the app.
@@ -49,8 +62,8 @@ The debug APK appears under app/build/outputs/apk/debug. A local debug build has
 - Try Ignore, verify that the extension expires, then delete the expired timer and reopen the app.
 - Turn the service off and check the access status. Switch back to the previous home app.
 
-The JVM tests cover the budget calculations. They do not simulate Android window events or gesture dispatch.
+The JVM tests cover budgets, timer scheduling, search and gesture decisions. They do not simulate Android window events or real touch dispatch.
 
-## Scope of this preview
+## Scope of this release
 
 Includes appearance, visibility, favourites, app management, gestures, individual daily timers, warnings, Ignore, reset hour and launcher selection. Future work includes shared limits, weekday schedules, focus profiles, music controls and settings export.

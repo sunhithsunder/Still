@@ -5,6 +5,18 @@ import java.time.LocalDate;
 
 public final class Budget {
     static final long MINUTE = 60000L;
+    static final long CHECKPOINT = 15000L;
+    static long nextCheck(long left,long warning){
+        if(left<=0)return 0;
+        long next=left>warning && warning>0 ? left-warning : left;
+        return Math.min(next,CHECKPOINT);
+    }
+    static long interval(long start,long end,ZonedDateTime now,int resetHour){
+        if(start<0 || end<=start)return 0;
+        LocalDate date=LocalDate.ofEpochDay(day(now,resetHour));
+        long reset=date.atTime(resetHour,0).atZone(now.getZone()).toInstant().toEpochMilli();
+        return Math.min(end-start,Math.max(0,now.toInstant().toEpochMilli()-reset));
+    }
     static long day(ZonedDateTime now, int resetHour) {
         LocalDate d = now.toLocalDate();
         return (now.getHour() < resetHour ? d.minusDays(1) : d).toEpochDay();

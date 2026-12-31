@@ -15,8 +15,8 @@ import android.view.inputmethod.*;
 import android.widget.*;
 import java.text.Collator;
 import java.util.*;
-import java.time.*;
-import java.time.format.DateTimeFormatter;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class Home extends Activity {
     static final int W=-1,H=-2;
@@ -30,18 +30,23 @@ public class Home extends Activity {
     static final String[] gestures={"Swipe up","Swipe down","Swipe left","Swipe right","Double tap"};
     static final int[] defaults={1,2,3,0,0};
     static class Entry {
-        String pkg,raw,name;
+        String pkg,raw,name,originalKey,nameKey;
         ComponentName id;
-        Entry(ResolveInfo r,PackageManager pm,SharedPreferences p){
+        Entry(ResolveInfo r,PackageManager pm){
             pkg=r.activityInfo.packageName;
             id=new ComponentName(pkg,r.activityInfo.name);
-            raw=r.loadLabel(pm).toString();
+            raw=r.loadLabel(pm).toString().trim();
+            if(raw.isEmpty())raw=pkg;
+            originalKey=LauncherRules.key(raw);
+        }
+        void alias(SharedPreferences p){
             name=p.getString("name:"+pkg,raw);
+            nameKey=raw.equals(name)?originalKey:LauncherRules.key(name);
         }
     }
     static class Route {
         String name,arg;
-        int scroll;
+        int scroll,offset;
         Route(String n,String a){name=n;arg=a;}
     }
     final ArrayList<Entry> apps=new ArrayList<>();
@@ -56,7 +61,22 @@ public class Home extends Activity {
     ScrollView scroll;
     AlertDialog modal;
     EditText search;
-    boolean active;
+    ListView list;
+    DrawerAdapter adapter;
+    TextView clearSearch,batteryText;
+    final HashMap<String,Entry> byPackage=new HashMap<>();
+    final ExecutorService loader=Executors.newSingleThreadExecutor();
+    boolean active,loaded,dirty=true,loading,blankDown,multi,tracking;
+    long shownDay;
+    Route touchRoute;
+    final BroadcastReceiver packages=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            dirty=true;
+            handler.removeCallbacks(reload);
+            if(active)handler.postDelayed(reload,250);
+        }
+    };
+    final Runnable reload=this::loadApps;
     String query="";
     float x,y,tapX,tapY;
     boolean startedAtTop,startedAtBottom;
@@ -66,13 +86,25 @@ public class Home extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         pm=getPackageManager(); t=new Timers(this); p=t.p;
-        refresh();
+        IntentFilter filter=new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addDataScheme("package");
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(packages,filter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(packages,filter);
         stack.add(new Route("Home",""));
         if(!p.getBoolean("welcome",false)) stack.add(new Route("Welcome",""));
         if(state!=null && p.getBoolean("welcome",false)){
             ArrayList<String> history=state.getStringArrayList("history");
             if(history!=null)for(int i=0;i+1<history.size();i+=2)
                 stack.add(new Route(history.get(i),history.get(i+1)));
+            query=state.getString("query","");
+            int[] positions=state.getIntArray("positions");
+            if(positions!=null && positions.length==2*stack.size())for(int i=0;i<stack.size();i++){
+                stack.get(i).scroll=positions[2*i];stack.get(i).offset=positions[2*i+1];
+            }
         }
     }
     @Override protected void onSaveInstanceState(Bundle b){
@@ -80,17 +112,28 @@ public class Home extends Activity {
         ArrayList<String> history=new ArrayList<>();
         for(int i=1;i<stack.size();i++){history.add(stack.get(i).name);history.add(stack.get(i).arg);}
         b.putStringArrayList("history",history);
+        rememberScroll();
+        int[] positions=new int[stack.size()*2];
+        for(int i=0;i<stack.size();i++){
+            positions[2*i]=stack.get(i).scroll;positions[2*i+1]=stack.get(i).offset;
+        }
+        b.putIntArray("positions",positions);b.putString("query",query);
     }
     @Override protected void onNewIntent(Intent i){
         super.onNewIntent(i);setIntent(i);
         if(modal!=null)modal.dismiss();
-        if(p.getBoolean("welcome",false)) root();
-        if(active) resumeBlock();
+        if(p.getBoolean("welcome",false)){
+            stack.subList(1,stack.size()).clear();
+            route().scroll=0;
+            if(active && loaded && !resumeBlock())render();
+        }
     }
     @Override protected void onResume(){
-        super.onResume();active=true;refresh();
-        if(!resumeBlock()) render();
-        handler.post(pulse);
+        super.onResume();active=true;
+        if(loaded && !resumeBlock())render();
+        if(!loaded && (is("Welcome")||is("Home")))render();
+        if(dirty)loadApps();
+        handler.postDelayed(pulse,30000);
     }
     boolean resumeBlock(){
         String pkg=TimerService.pending;
@@ -103,27 +146,73 @@ public class Home extends Activity {
         }
         return false;
     }
-    @Override protected void onPause(){active=false;handler.removeCallbacks(pulse);super.onPause();}
-    @Override protected void onDestroy(){if(modal!=null)modal.dismiss();super.onDestroy();}
+    @Override protected void onPause(){
+        rememberScroll();active=false;tracking=false;priorTap=0;
+        handler.removeCallbacks(pulse);handler.removeCallbacks(reload);super.onPause();
+    }
+    @Override protected void onDestroy(){
+        unregisterReceiver(packages);
+        loader.shutdownNow();handler.removeCallbacksAndMessages(null);
+        if(modal!=null)modal.dismiss();super.onDestroy();
+    }
     final Runnable pulse=new Runnable(){
         public void run(){
             if(!active)return;
-            if(is("Home") && (on("battery",false) || on("indicators",false)))render();
-            else if(is("Time")&&!t.blocked(route().arg))root();
-            handler.postDelayed(this,15000);
+            if(batteryText!=null)updateBattery();
+            if(loaded && shownDay!=t.today()){
+                if(is("Time")&&!t.blocked(route().arg))root();
+                else if(is("All apps")){shownDay=t.today();adapter.notifyDataSetChanged();}
+                else if(is("Home")||is("Timer")||is("App timers"))redraw();
+            }
+            handler.postDelayed(this,30000);
         }
     };
-    void refresh(){
-        apps.clear();fav.clear();
-        HashSet<String> seen=new HashSet<>();
-        Intent q=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for(ResolveInfo r:pm.queryIntentActivities(q,0)){
-            String id=r.activityInfo.packageName;
-            if(!id.equals(getPackageName())&&seen.add(id))apps.add(new Entry(r,pm,p));
-        }
+    void updateBattery(){
+        int level=getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        batteryText.setText(level>=0 && level<=100?level+"%":"");
+    }
+    void loadApps(){
+        if(loading || isDestroyed() || !active)return;
+        dirty=false;loading=true;
+        loader.execute(()->{
+            ArrayList<Entry> next=new ArrayList<>();
+            HashSet<String> seen=new HashSet<>();
+            try{
+                Intent q=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                for(ResolveInfo r:pm.queryIntentActivities(q,0)){
+                    if(Thread.currentThread().isInterrupted())return;
+                    String id=r.activityInfo.packageName;
+                    if(!id.equals(getPackageName()) && seen.add(id))next.add(new Entry(r,pm));
+                }
+            }catch(RuntimeException failure){
+                handler.post(()->{
+                    if(isDestroyed())return;
+                    loading=false;dirty=true;
+                    if(!loaded){loaded=true;if(active)render();}
+                    if(active)say("Couldn’t load apps. Retry in Settings → Apps.");
+                });
+                return;
+            }
+            handler.post(()->{
+                if(isDestroyed()||isFinishing())return;
+                loading=false;
+                apps.clear();apps.addAll(next);
+                indexApps();
+                loaded=true;
+                if(active && !resumeBlock()){
+                    if(is("All apps") && list!=null){rememberScroll();matches(true);}
+                    else if(!is("Welcome") || scroll==null)redraw();
+                }
+                if(dirty && active){handler.removeCallbacks(reload);handler.postDelayed(reload,250);}
+            });
+        });
+    }
+    void indexApps(){
+        fav.clear();byPackage.clear();
+        for(Entry a:apps){a.alias(p);byPackage.put(a.pkg,a);}
         Collator c=Collator.getInstance();
         apps.sort((a,b)->c.compare(a.name,b.name));
-        if(!p.contains("fav")){
+        if(!p.contains("fav") && !apps.isEmpty()){
             for(String category:new String[]{Intent.CATEGORY_APP_CONTACTS,Intent.CATEGORY_APP_MESSAGING,
                     Intent.CATEGORY_APP_BROWSER,Intent.CATEGORY_APP_MUSIC,Intent.CATEGORY_APP_CALENDAR}){
                 Intent target=Intent.makeMainSelectorActivity(Intent.ACTION_MAIN,category);
@@ -136,7 +225,7 @@ public class Home extends Activity {
             saveFav();
         }else for(String pkg:p.getString("fav","").split(","))if(!pkg.isEmpty())fav.add(pkg);
     }
-    Entry find(String pkg){for(Entry a:apps)if(a.pkg.equals(pkg))return a;return null;}
+    Entry find(String pkg){return byPackage.get(pkg);}
     String label(String pkg){Entry a=find(pkg);return a==null?pkg:a.name;}
     void saveFav(){p.edit().putString("fav",TextUtils.join(",",fav)).apply();}
     boolean on(String k,boolean def){return p.getBoolean(k,def);}
@@ -147,14 +236,21 @@ public class Home extends Activity {
     Route route(){return stack.get(stack.size()-1);}
     boolean is(String name){return name.equals(route().name);}
     void go(String name){go(name,"");}
+    void rememberScroll(){
+        if(is("All apps") && list!=null && list.getChildCount()>0){
+            route().scroll=list.getFirstVisiblePosition();
+            route().offset=list.getChildAt(0).getTop()-list.getPaddingTop();
+        }else if(scroll!=null)route().scroll=scroll.getScrollY();
+    }
     void go(String name,String arg){
-        if(scroll!=null)route().scroll=scroll.getScrollY();
+        rememberScroll();
         if(name.equals("All apps"))query="";
         stack.add(new Route(name,arg));render();
     }
     void root(){stack.subList(1,stack.size()).clear();route().scroll=0;render();}
     @Override public void onBackPressed(){
         if(is("Welcome")){welcomeDone();return;}
+        if(is("All apps") && search!=null && !query.isEmpty()){search.setText("");return;}
         if(is("Home")){if(!isDefault())moveTaskToBack(true);return;}
         if(stack.size()>1)stack.remove(stack.size()-1);
         render();
@@ -209,19 +305,26 @@ public class Home extends Activity {
     void section(String s){space(22);TextView a=text(s.toUpperCase(Locale.getDefault()),12,dim);a.setLetterSpacing(.12f);space(10);}
     void title(String s){TextView a=text(s,34,fg);a.setLetterSpacing(-.035f);space(24);}
     void render(){
-        if(isFinishing())return;
+        if(isFinishing() || isDestroyed())return;
+        tracking=false;priorTap=0;shownDay=t.today();
+        batteryText=null;list=null;adapter=null;clearSearch=null;
         if(search!=null){
             getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(),0);
             search=null;
         }
-        colours();scroll=new ScrollView(this);scroll.setFillViewport(true);
+        colours();
+        if(is("All apps")){scroll=null;box=null;drawer();return;}
+        scroll=new ScrollView(this);scroll.setFillViewport(true);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);scroll.setVerticalScrollBarEnabled(on("scroll",false));
         box=col();scroll.addView(box,new ScrollView.LayoutParams(W,H));
         int margin=dp(is("Home")?num("margin",30):26);
         box.setPadding(margin,dp(is("Home")?48:18),margin,dp(36));
         setContentView(scroll);
-        if(is("Home")){home();return;}
-        if(is("All apps")){drawer();return;}
+        if(is("Home")){
+            home();
+            if(route().scroll>0){ScrollView s=scroll;int top=route().scroll;s.post(()->s.scrollTo(0,top));}
+            return;
+        }
         String page=route().name, id=route().arg;
         if(!is("Welcome")&&!is("Time")){
             TextView back=text("Back",16,dim);back.setMinHeight(dp(48));action(back,this::onBackPressed);space(12);
@@ -279,7 +382,7 @@ public class Home extends Activity {
     void open(Entry a){
         if(a==null){say("App unavailable");return;}
         if(t.blocked(a.pkg)){go("Time",a.pkg);return;}
-        root();
+        if(!is("Home"))root();
         external(Intent.makeMainActivity(a.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
     void clock(String format,int size,int color,Runnable r){
@@ -290,6 +393,10 @@ public class Home extends Activity {
     }
     void home(){
         box.setClickable(true);
+        box.setOnTouchListener((v,e)->{
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN)blankDown=true;
+            return false;
+        });
         hold(box,()->go("Settings"));
         int mode=num("mode",0);
         if(mode==1)return;
@@ -299,25 +406,20 @@ public class Home extends Activity {
         if(pos!=0)flex();space(22);
         if(on("showFav",true))for(String id:fav){
             Entry a=find(id);
-            if(a!=null&&!on("hide:"+id,false))item(a,true);
+            if(a!=null&&!on("hide:"+id,false))favourite(a);
         }
         if(pos!=2)flex();
         if(on("battery",false)){
-            int battery=getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-            if(battery>=0&&battery<=100){
-                space(22);
-                TextView v=text(battery+"%",14,dim);v.setGravity(align);
-            }
+            space(22);batteryText=text("",14,dim);batteryText.setGravity(align);updateBattery();
         }
     }
-    void item(Entry a,boolean home){
+    void favourite(Entry a){
         boolean blocked=t.blocked(a.pkg);
         String extra="";
         if(on("indicators",false)&&t.limit(a.pkg)>0)extra="   ·   "+remaining(a.pkg);
         int size=num("size",23),color=blocked?small:fg;
-        TextView v;
-        if(home){
-            v=new FavouriteLabel(this);
+        TextView v=new FavouriteLabel(this);
+        {
             ink(v,a.name,size,color);
             LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -343,55 +445,79 @@ public class Home extends Activity {
                 group.setBaselineAligned(false);
                 group.addView(v,new LinearLayout.LayoutParams(H,H));
                 TextView timer=new TextView(this);
-                ink(timer,extra,size,color);
+                ink(timer,extra,Math.max(13,size*2/3),dim);
                 timer.setLetterSpacing(num("letters",0)/100f);
                 group.addView(timer,new LinearLayout.LayoutParams(H,H));
                 box.addView(group,content);
             }
-        }else{
-            v=text(a.name+extra,size,color);
         }
         v.setMinHeight(dp(48));int pad=dp(num("space",12));
         v.setPadding(0,pad,0,pad);v.setLetterSpacing(num("letters",0)/100f);
-        v.setGravity((home?align:Gravity.START)|Gravity.CENTER_VERTICAL);
+        v.setGravity(align|Gravity.CENTER_VERTICAL);
         action(v,()->open(a));hold(v,()->go("App",a.pkg));
     }
+    private boolean cancelTouch(MotionEvent event){
+        MotionEvent cancel=MotionEvent.obtain(event);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(cancel);
+        cancel.recycle();
+        priorTap=0;
+        return true;
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
-        if(is("Home") || is("All apps")){
-            int what=e.getActionMasked();
-            if(what==MotionEvent.ACTION_DOWN){
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_CANCEL){tracking=false;priorTap=0;}
+        boolean drawer=is("All apps");
+        View surface=drawer?list:scroll;
+        if((is("Home") || drawer) && surface!=null){
+            if(action==MotionEvent.ACTION_DOWN){
                 x=e.getX();y=e.getY();start=e.getEventTime();
-                startedAtTop=!scroll.canScrollVertically(-1);
-                startedAtBottom=!scroll.canScrollVertically(1);
-            }
-            else if(what==MotionEvent.ACTION_UP){
+                blankDown=false;multi=false;tracking=true;touchRoute=route();
+                if(drawer){
+                    int[] location=new int[2];
+                    list.getLocationInWindow(location);
+                    tracking=y>=location[1];
+                }
+                startedAtTop=!surface.canScrollVertically(-1);
+                startedAtBottom=!surface.canScrollVertically(1);
+            }else if(action==MotionEvent.ACTION_POINTER_DOWN){
+                multi=true;priorTap=0;
+            }else if(action==MotionEvent.ACTION_UP && tracking && touchRoute==route()){
+                tracking=false;
+                if(multi)return cancelTouch(e);
                 float dx=e.getX()-x,dy=e.getY()-y;
-                boolean vertical=Math.abs(dy)>Math.abs(dx);
-                boolean drawer=is("All apps");
-                boolean swipe=Math.max(Math.abs(dx),Math.abs(dy))>dp(62)&&e.getEventTime()-start<650;
-                if(swipe && (drawer?(vertical && dy>0 && startedAtTop):
-                        (!vertical||(dy<0?startedAtBottom:startedAtTop)))){
-                    MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(cancel);cancel.recycle();
-                    if(drawer)onBackPressed();
+                long duration=e.getEventTime()-start;
+                float density=getResources().getDisplayMetrics().density;
+                int which=LauncherRules.swipe(dx/density,dy/density,duration,num("sensitivity",1),
+                        drawer,startedAtTop,startedAtBottom);
+                if(which!=LauncherRules.NONE){
+                    cancelTouch(e);
+                    if(drawer){feedback(surface);onBackPressed();}
                     else{
-                        int which=vertical?(dy<0?0:1):(dx<0?2:3);
                         int act=(which==0 && num("mode",0)==1)?1:num("gesture"+which,defaults[which]);
+                        if(act!=0)feedback(surface);
                         doGesture(act,which);
                     }
                     return true;
                 }
-                if(!drawer && !swipe && num("gesture4",0)>0 && e.getEventTime()-start<230 && Math.abs(dx)+Math.abs(dy)<dp(15)){
-                    if(priorTap>0 && e.getEventTime()-priorTap<300 && Math.abs(x-tapX)+Math.abs(y-tapY)<dp(48)){
-                        MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);
-                        super.dispatchTouchEvent(cancel);cancel.recycle();
-                        priorTap=0;doGesture(num("gesture4",0),4);return true;
+                ViewConfiguration config=ViewConfiguration.get(this);
+                if(!drawer && blankDown && num("gesture4",0)>0 && duration<230 &&
+                        Math.hypot(dx,dy)<=config.getScaledTouchSlop()){
+                    if(priorTap!=0 && LauncherRules.doubleTap(e.getEventTime()-priorTap,x-tapX,y-tapY,
+                            ViewConfiguration.getDoubleTapTimeout(),config.getScaledDoubleTapSlop())){
+                        cancelTouch(e);feedback(surface);doGesture(num("gesture4",0),4);return true;
                     }
                     priorTap=e.getEventTime();tapX=x;tapY=y;
-                }
+                }else priorTap=0;
+                // Suppress accidental clicks after a diagonal drag or a slow swipe.
+                if(Math.hypot(dx,dy)>2*config.getScaledTouchSlop() &&
+                        !surface.canScrollVertically(1) && !surface.canScrollVertically(-1))return cancelTouch(e);
             }
         }
         return super.dispatchTouchEvent(e);
+    }
+    void feedback(View surface){
+        if(on("feedback",false))surface.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
     void doGesture(int act,int which){
         if(act==7)open(find(p.getString("target"+which,"")));
@@ -411,52 +537,129 @@ public class Home extends Activity {
         LinearLayout outer=col();outer.setBackgroundColor(bg);
         outer.setPadding(0,dp(14),0,0);outer.setFocusableInTouchMode(true);
         if(on("search",true)){
+            LinearLayout bar=new LinearLayout(this);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
             search=new EditText(this);ink(search,query,20,fg);search.setSingleLine(true);
             search.setHint("Search apps");search.setHintTextColor(dim);
+            search.setContentDescription("Search apps");
             search.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-            search.setBackground(null);search.setPadding(dp(26),0,dp(26),0);
-            search.setSelection(query.length());outer.addView(search,new LinearLayout.LayoutParams(W,dp(60)));
+            search.setBackground(null);search.setPadding(dp(26),0,dp(6),0);
+            search.setSelection(query.length());
+            bar.addView(search,new LinearLayout.LayoutParams(0,dp(60),1));
+            clearSearch=new TextView(this);ink(clearSearch,"Clear",15,accent);
+            clearSearch.setPadding(dp(12),0,dp(26),0);
+            action(clearSearch,()->{search.setText("");search.requestFocus();});
+            bar.addView(clearSearch,new LinearLayout.LayoutParams(H,dp(52)));
+            outer.addView(bar,new LinearLayout.LayoutParams(W,H));
             search.addTextChangedListener(new TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
                 public void onTextChanged(CharSequence s,int start,int before,int count){}
                 public void afterTextChanged(Editable e){
-                    if(is("All apps")){query=e.toString();route().scroll=0;matches();}
+                    if(is("All apps") && search!=null && search.getText()==e){
+                        query=e.toString();matches(false);
+                    }
                 }
             });
             search.setOnEditorActionListener((v,action,e)->{
-                for(Entry a:apps)if(match(a)){open(a);break;}
+                if(adapter!=null && adapter.first!=null && !query.trim().isEmpty()
+                        && (e==null || e.getAction()==KeyEvent.ACTION_UP))open(adapter.first);
                 return true;
             });
         }else query="";
-        ((ViewGroup)scroll.getParent()).removeView(scroll);
-        outer.addView(scroll,new LinearLayout.LayoutParams(W,0,1));
-        setContentView(outer);matches();
+        list=new ListView(this);
+        list.setDivider(null);list.setCacheColorHint(Color.TRANSPARENT);
+        list.setVerticalScrollBarEnabled(on("scroll",false));
+        list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        list.setPadding(0,dp(6),0,dp(36));list.setClipToPadding(false);
+        list.setSelector(new ColorDrawable((fg&0xffffff)|0x16000000));
+        adapter=new DrawerAdapter();list.setAdapter(adapter);
+        list.setOnItemClickListener((parent,v,index,id)->{
+            if(adapter==null || index>=adapter.getCount())return;
+            Object row=adapter.getItem(index);
+            if(row instanceof Entry)open((Entry)row);
+            else if(row==DrawerAdapter.SETTINGS)go("Settings");
+        });
+        list.setOnItemLongClickListener((parent,v,index,id)->{
+            if(adapter==null || index>=adapter.getCount())return false;
+            Object row=adapter.getItem(index);
+            if(!(row instanceof Entry))return false;
+            go("App",((Entry)row).pkg);return true;
+        });
+        outer.addView(list,new LinearLayout.LayoutParams(W,0,1));
+        setContentView(outer);matches(true);
         if(search!=null && (on("keyboard",false)||!query.isEmpty())){
-            search.requestFocus();search.postDelayed(()->{
-                if(search!=null && active)getSystemService(InputMethodManager.class).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
+            EditText input=search;
+            input.requestFocus();input.postDelayed(()->{
+                if(search==input && active && input.hasFocus())
+                    getSystemService(InputMethodManager.class).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);
             },150);
         }else outer.requestFocus();
     }
-    boolean match(Entry a){
-        if(on("hide:"+a.pkg,false))return false;
-        String key=query.toLowerCase(Locale.getDefault()).trim();
-        return key.isEmpty()||(!on("exclude:"+a.pkg,false) && (a.raw+" "+a.name).toLowerCase(Locale.getDefault()).contains(key));
-    }
-    void matches(){
-        box.removeAllViews();String last="";
-        for(Entry a:apps)if(match(a)){
-            if(query.isEmpty()&&on("headers",true)&&!a.name.isEmpty()){
-                String group=a.name.substring(0,a.name.offsetByCodePoints(0,1)).toUpperCase(Locale.getDefault());
-                if(!last.equals(group)){section(group);last=group;}
-            }
-            item(a,false);
-        }
-        if(box.getChildCount()==0)hint("No matching apps");
-        if(on("shortcut",true)){space(20);link("Settings",()->go("Settings"));}
-        final ScrollView s=scroll;int top=query.isEmpty()?route().scroll:0;
-        s.post(()->s.scrollTo(0,top));
-    }
 
+    // The list owns the row views. Filtering rebuilds only the ordered data.
+    final class DrawerAdapter extends BaseAdapter {
+        static final String SETTINGS="Settings";
+        final ArrayList<Object> rows=new ArrayList<>();
+        Entry first;
+        public int getCount(){return rows.size();}
+        public Object getItem(int i){return rows.get(i);}
+        public long getItemId(int i){return i;}
+        public boolean areAllItemsEnabled(){return false;}
+        public boolean isEnabled(int i){return rows.get(i) instanceof Entry || rows.get(i)==SETTINGS;}
+        public int getViewTypeCount(){return 2;}
+        public int getItemViewType(int i){return rows.get(i) instanceof Entry?0:1;}
+        public View getView(int i,View recycled,ViewGroup parent){
+            TextView v=recycled==null?new TextView(Home.this):(TextView)recycled;
+            Object row=rows.get(i);
+            int m=dp(26);
+            if(row instanceof Entry){
+                Entry a=(Entry)row;
+                String extra=on("indicators",false)&&t.limit(a.pkg)>0?"   ·   "+remaining(a.pkg):"";
+                ink(v,a.name+extra,num("size",23),t.blocked(a.pkg)?small:fg);
+                int pad=dp(num("space",12));
+                v.setPadding(m,pad,m,pad);v.setMinHeight(dp(48));
+                v.setLetterSpacing(num("letters",0)/100f);
+            }else{
+                String text=(String)row;
+                boolean header=text.codePointCount(0,text.length())==1;
+                ink(v,text,header?12:16,row==SETTINGS?accent:dim);
+                v.setLetterSpacing(header?.12f:0);
+                v.setMinHeight(dp(header?38:52));
+                v.setPadding(m,dp(header?18:12),m,dp(header?6:12));
+            }
+            return v;
+        }
+    }
+    void matches(boolean restore){
+        if(adapter==null)return;
+        if(clearSearch!=null)clearSearch.setVisibility(query.isEmpty()?View.GONE:View.VISIBLE);
+        String key=LauncherRules.key(query);
+        List<Entry> exact=new ArrayList<>(),prefix=new ArrayList<>(),other=new ArrayList<>();
+        for(Entry a:apps){
+            int rank=LauncherRules.rank(a.nameKey,a.originalKey,key,on("hide:"+a.pkg,false),
+                !key.isEmpty() && on("exclude:"+a.pkg,false));
+            if(rank==0)exact.add(a);
+            else if(rank==1)prefix.add(a);
+            else if(rank==2)other.add(a);
+        }
+        exact.addAll(prefix);exact.addAll(other);
+        adapter.rows.clear();
+        adapter.first=exact.isEmpty()?null:exact.get(0);
+        boolean headings=key.isEmpty()&&on("headers",true);
+        String last="";
+        for(Entry a:exact){
+            if(headings&&!a.name.isEmpty()){
+                String group=a.name.substring(0,a.name.offsetByCodePoints(0,1)).toUpperCase(Locale.getDefault());
+                if(!last.equals(group)){adapter.rows.add(group);last=group;}
+            }
+            adapter.rows.add(a);
+        }
+        if(exact.isEmpty())adapter.rows.add(loaded?"No matching apps":"Loading apps…");
+        if(on("shortcut",true))adapter.rows.add(DrawerAdapter.SETTINGS);
+        adapter.notifyDataSetChanged();
+        if(!restore){route().scroll=0;route().offset=0;}
+        list.setSelectionFromTop(Math.min(route().scroll,adapter.getCount()-1),route().offset);
+    }
 
     interface Choice {void pick(int i);}
     interface Input {boolean save(String s);}
@@ -483,7 +686,7 @@ public class Home extends Activity {
         });
         v.requestFocus();d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
     }
-    void redraw(){route().scroll=scroll.getScrollY();render();}
+    void redraw(){rememberScroll();render();}
     void custom(){if(num("mode",0)!=1)put("mode",2);}
     void toggle(String name,String key,boolean def){
         boolean b=on(key,def);
@@ -518,8 +721,10 @@ public class Home extends Activity {
         add(bar);space(8);
     }
     void settings(){
-        String[] pages={"Appearance","Home screen","Visibility","Favourites","Apps","Hidden apps","App timers","Gestures","Advanced"};
-        for(String n:pages)link(n,()->go(n));
+        section("Personalise");
+        for(String n:new String[]{"Appearance","Home screen","Visibility","Gestures"})link(n,()->go(n));
+        section("Manage");
+        for(String n:new String[]{"Favourites","Apps","Hidden apps","App timers","Advanced"})link(n,()->go(n));
         space(26);link("Back to home",this::root);
         if(!isDefault())link("Set as default launcher",this::makeDefault);
     }
@@ -566,6 +771,9 @@ public class Home extends Activity {
     }
     void gestures(){
         hint("Hold empty space to open Settings. Double tap works on empty space. In Blank mode, swiping up always opens all apps.");
+        choice("Swipe sensitivity","sensitivity",new String[]{"Low","Normal","High"},1);
+        toggle("Gesture haptics","feedback",false);
+        section("Actions");
         for(int i=0;i<gestures.length;i++){
             final int k=i;
             int n=num("gesture"+k,defaults[k]);
@@ -592,7 +800,10 @@ public class Home extends Activity {
     }
     void picker(String page,String arg){
         int count=0;
-        if(is("Apps"))hint("Select an app to rename it, hide it or manage its timer.");
+        if(is("Apps")){
+            hint("Select an app to rename it, hide it or manage its timer.");
+            link("Refresh apps",()->{loadApps();say("Refreshing apps");});
+        }
         if(is("Hidden apps"))hint("Tap a name to show it in the drawer again. Hiding an app does not secure it.");
         if(is("Add timer"))hint("System settings, Home and phone calls stay available.");
         for(Entry a:apps){
@@ -622,7 +833,7 @@ public class Home extends Activity {
             if(!fav.remove(pkg))fav.add(pkg);saveFav();redraw();
         });
         link("Rename",()->input("Name · clear to reset",a.name,false,s->{
-            p.edit().putString("name:"+pkg,s.isEmpty()?null:s).apply();refresh();redraw();return true;
+            p.edit().putString("name:"+pkg,s.isEmpty()?null:s).apply();indexApps();redraw();return true;
         }));
         link(hidden?"Unhide app":"Hide app",()->{
             p.edit().putBoolean("hide:"+pkg,!hidden).apply();
@@ -744,9 +955,10 @@ public class Home extends Activity {
             e.apply();redraw();
         }));
         link("Reset Still",()->confirm("Reset Still?","This clears your settings, favourites, app timers and usage. Installed apps stay on your phone.","Reset",()->{
-            p.edit().clear().apply();refresh();stack.subList(1,stack.size()).clear();go("Welcome");
+            p.edit().clear().apply();indexApps();stack.subList(1,stack.size()).clear();go("Welcome");
         }));
         section("About");
-        hint("Still  0.1.1\nOffline launcher for Android. Settings and timer data stay on your phone.");
+        hint("Still  "+BuildConfig.VERSION_NAME+"\nOffline launcher for Android. Settings and timer data stay on your phone.");
     }
 }
+

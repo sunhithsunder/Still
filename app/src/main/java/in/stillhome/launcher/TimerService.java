@@ -6,25 +6,28 @@ import android.content.*;
 import android.os.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
+import java.time.ZonedDateTime;
 
+/** All callbacks run on the service's main looper. Only timed packages are retained. */
 public class TimerService extends AccessibilityService {
     static boolean running;
     static String pending;
     static long pendingAt;
     private Timers t;
     private String current;
-    private long last;
+    private long last=-1;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private PowerManager power;
     private KeyguardManager keyguard;
-    private boolean registered, warned;
+    private boolean registered;
+    private final Runnable checkpoint=()->{
+        if(!unlocked())pause();
+        else account(true);
+    };
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
-            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
-                update(false); handler.removeCallbacks(clock);
-            } else if(current!=null) {
-                last=SystemClock.elapsedRealtime(); handler.removeCallbacks(clock); clock.run();
-            }
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))pause();
+            else if(current!=null && last<0 && unlocked())start();
         }
     };
     @Override protected void onServiceConnected(){
@@ -46,47 +49,59 @@ public class TimerService extends AccessibilityService {
         if(t==null || event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.getPackageName()==null || !unlocked())return;
         String pkg=event.getPackageName().toString();
-        if(pkg.equals(current))return;
-        handler.removeCallbacks(clock);
-        update(false);
-        current=t.limit(pkg)>0?pkg:null;
-        last=SystemClock.elapsedRealtime();
-        warned=false;
-        if(current!=null)clock.run();
-    }
-    private final Runnable clock=new Runnable(){
-        @Override public void run(){
-            if(current==null || !unlocked())return;
-            update(true);
-            if(current!=null)handler.postDelayed(this,1000);
+        if(pkg.equals(current)){
+            if(last<0)start();
+            return;
         }
-    };
-    private void update(boolean enforce){
-        if(current==null)return;
+        pause();
+        current=t.limit(pkg)>0?pkg:null;
+        if(current!=null)start();
+    }
+    private void start(){
+        last=SystemClock.elapsedRealtime();
+        account(true);
+    }
+    private void pause(){
+        handler.removeCallbacks(checkpoint);
+        if(current!=null && last>=0)account(false);
+        last=-1;
+    }
+    private void account(boolean enforce){
+        if(current==null || last<0)return;
         int min=t.limit(current);
-        if(min==0){current=null;return;}
+        if(min==0){current=null;last=-1;return;}
         long now=SystemClock.elapsedRealtime();
+        ZonedDateTime wall=ZonedDateTime.now();
+        int reset=t.p.getInt("reset",0);
+        long delta=Budget.interval(last,now,wall,reset);
+        last=now;
         Budget b=t.state(current);
         long before=b.remaining(min);
-        b.tick(t.today(),Math.min(2500,now-last),unlocked());
-        last=now;
-        t.save(current,b);
+        b.tick(Budget.day(wall,reset),delta,true);
+        if(delta>0)t.save(current,b);
+        if(!enforce)return;
         long left=b.remaining(min);
-        long threshold=new long[]{0,60000,300000}[t.p.getInt("warn",1)];
-        if(enforce && left==0 && unlocked()){
-            pending=current; pendingAt=now;
-            if(performGlobalAction(GLOBAL_ACTION_HOME)) current=null;
-            else pending=null;
-        }else if(enforce && !warned && threshold>0 && before>threshold && left<=threshold){
-            warned=true;
-            Toast.makeText(this,threshold==60000?"One minute left":"Five minutes left",Toast.LENGTH_SHORT).show();
+        int choice=t.p.getInt("warn",1);
+        long threshold=choice==1?Budget.MINUTE:choice==2?5*Budget.MINUTE:0;
+        if(left==0){
+            pending=current;pendingAt=now;
+            if(performGlobalAction(GLOBAL_ACTION_HOME)){
+                current=null;last=-1;
+            }else{
+                pending=null;
+                handler.postDelayed(checkpoint,1000);
+            }
+            return;
         }
+        if(before>threshold && left<=threshold)
+            Toast.makeText(this,threshold==Budget.MINUTE?"One minute left":"Five minutes left",Toast.LENGTH_SHORT).show();
+        handler.postDelayed(checkpoint,Budget.nextCheck(left,threshold));
     }
     @Override public void onInterrupt(){}
     @Override public void onDestroy(){
-        handler.removeCallbacks(clock);
+        pause();
         if(registered)unregisterReceiver(screen);
-        running=false;pending=null;
+        running=false;pending=null;current=null;
         super.onDestroy();
     }
 }
