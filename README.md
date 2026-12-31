@@ -1,8 +1,31 @@
-# Still 0.3.0
+# Still 0.9
 
 Still is a text-only Android home launcher. It uses platform views and Java, runs on Android 8.0 or newer, and requests no internet permission. The launcher, app drawer and settings work without timer access.
 
 [Download the latest APK from Releases](https://github.com/sunhithsunder/Still/releases/latest). Install over the previous signed version to keep your settings.
+
+## Changes in 0.9
+
+This release combines the planned 0.4 and 0.5 features. Still uses solid backgrounds only. Hold empty space to open Settings.
+
+### Profiles
+
+Your existing setup becomes **Everyday**. In **Settings → Profiles**, create a profile or duplicate one, activate it and choose its favourites, aliases, hidden apps, Home visibility and timer rules. Each profile has independent time budgets. Duplicates start with fresh counts and no schedule. Appearance, gesture assignments, Ignore preferences and optional reports are shared.
+
+- Assign **Switch profile** to a gesture for quick changes.
+- Select **Schedule** inside a profile, choose the start days and times, then enable **Follow schedules**. Overnight schedules continue into the following day. The most recent start wins overlaps. Later profiles win a tie.
+- A manual choice becomes the fallback outside scheduled hours and overrides an active schedule until the next boundary. **Start temporary focus** takes priority until its expiry, then resumes the schedule or fallback. End it early from Profiles.
+- Still checks schedules on return to Home, while the launcher is visible and during app use when the timer service is enabled. No separate alarm permission is required.
+
+### Appearance and playback
+
+**Settings → Live preview** lets you style the clock, date, favourite names and battery text separately. Select a position, alignment, typeface, weight, spacing, size, opacity and colour. Choose a swatch or enter a six-digit hex value. Clear the value to reset it. Try Classic, Wide, Dotted, Stacked or Seconds for the clock. Manage imported TTF and OTF files under **Appearance → Imported fonts**. Each file can be up to 5 MB. Transitions are optional.
+
+**Visibility → Music controls** adds track and artist text and the available playback controls for an active player. It is off by default. Review the notification access explanation under **Media access** before granting the separate Android permission. Still uses media sessions for playback and does not store notification contents. Turning off the controls hides them. Revoke access separately in Android Settings. Blank mode hides the controls.
+
+### Backup and restore
+
+Use **Settings → Backup and restore** to save a .still file with profiles, schedules, timer rules, imported fonts and appearance settings. The file is unencrypted and includes hidden app names and any Ignore phrase. Keep it private and restore only trusted backups. The file limit is 24 MB including up to 64 fonts. Restoring replaces settings and resets current timer counters. Usage reports, tracking preferences and Android permissions stay on the device. Temporary overrides are excluded.
 
 ## Changes in 0.3.0
 
@@ -61,13 +84,19 @@ javac -encoding UTF-8 -d build/checks app/src/main/java/in/stillhome/launcher/Bu
 java -cp build/checks in.stillhome.launcher.BudgetCheck
 java -cp build/checks in.stillhome.launcher.LauncherCheck
 java -cp build/checks in.stillhome.launcher.PolicyCheck
+javac -encoding UTF-8 -d build/checks checks/stubs/android/content/SharedPreferences.java app/src/main/java/in/stillhome/launcher/ProfileStore.java app/src/main/java/in/stillhome/launcher/ConfigFile.java checks/ProfileCheck.java
+java -cp build/checks in.stillhome.launcher.ProfileCheck
 ```
 
 The debug APK appears under app/build/outputs/apk/debug. A local debug build has a different signing identity from the provided preview. Switching between them requires uninstalling the old build, which erases preferences. Keep the previous launcher installed.
 
 ## Phone test checklist
 
-- Update from the signed 0.2.0 APK with existing timers. Check that favourites, aliases and remaining time are retained.
+- Duplicate Everyday, change a favourite and a timer, then switch back. Verify separate counters, overlapping schedules and temporary focus expiry.
+- Try the smallest date size, a stacked clock and an imported font in both orientations. Verify the preview against Home.
+- Test lock, pause, resume, track changes and revoking music access. Check that Blank mode hides all controls.
+- Restore a backup with profiles and a custom font. Try a truncated copy and verify the current configuration survives.
+- Update from the signed 0.3.0 APK with existing timers. Check that favourites, aliases and remaining time are retained.
 - Create a shared limit on two apps. Exhaust it across both, then Ignore on only one app. Verify the other remains restricted.
 - Try an overnight block, a session with cooldown, a daily open cap and a Monday weekly reset.
 - Enable each dashboard independently. Check that disabling collection stops new totals and that clearing a report does not reset caps.
@@ -85,4 +114,4 @@ The debug APK appears under app/build/outputs/apk/debug. A local debug build has
 - Try Ignore, verify that the extension expires, then delete the expired timer and reopen the app.
 - Turn the service off and check the access status. Switch back to the previous home app.
 
-The JVM tests cover budgets, timer scheduling, search and gesture decisions. They do not simulate Android window events or real touch dispatch.
+The JVM tests cover budgets, timer scheduling, search, gesture decisions, profiles and backup validation. They do not simulate Android window events or real touch dispatch.

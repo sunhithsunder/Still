@@ -17,7 +17,25 @@ public class TimerService extends AccessibilityService {
     static String pending;
     static long pendingAt;
     private Timers t;
-    private String current;
+    private String current,foreground,visitProfile;
+    private ProfileStore profiles;
+    private final Runnable transition=()->{
+        if(!unlocked())return;
+        if(syncProfile() && foreground!=null)begin(foreground);
+        arm();
+    };
+    private void arm(){
+        handler.removeCallbacks(transition);
+        if(foreground==null)return;
+        long next=profiles.next(ZonedDateTime.now());
+        if(next!=Long.MAX_VALUE)handler.postDelayed(transition,Math.max(50,next-System.currentTimeMillis()+20));
+    }
+    private boolean syncProfile(){
+        String next=profiles.target(ZonedDateTime.now());
+        if(next.equals(profiles.active()) && (current==null || next.equals(visitProfile)))return false;
+        pause();finishVisit();
+        profiles.switchTo(next);return true;
+    }
     private boolean entered,registered;
     private long last=-1;
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -29,16 +47,20 @@ public class TimerService extends AccessibilityService {
     };
     private final BroadcastReceiver screen=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
-            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))pause();
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){pause();handler.removeCallbacks(transition);}
             else{
                 if(Intent.ACTION_USER_PRESENT.equals(i.getAction()) && t.p.getBoolean("stats",false))
                     t.journal.add(Journal.UNLOCK,t.today(),"",1);
-                if(current!=null && last<0 && unlocked())start();
+                if(unlocked()){
+                    if(syncProfile() && foreground!=null)begin(foreground);
+                    else if(current!=null && last<0)start();
+                    arm();
+                }
             }
         }
     };
     @Override protected void onServiceConnected(){
-        t=new Timers(this);
+        t=new Timers(this);profiles=new ProfileStore(t.p);
         power=getSystemService(PowerManager.class);
         keyguard=getSystemService(KeyguardManager.class);
         IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_OFF);
@@ -56,12 +78,19 @@ public class TimerService extends AccessibilityService {
         if(t==null || event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.getPackageName()==null || !unlocked())return;
         String pkg=event.getPackageName().toString();
+        syncProfile();
+        foreground=!t.exempt.contains(pkg) && (t.p.getBoolean("auto",false) || profiles.expires()>System.currentTimeMillis())?pkg:null;
+        arm();
         if(pkg.equals(current)){
             if(last<0)start();
             return;
         }
         pause();finishVisit();
+        begin(pkg);
+    }
+    private void begin(String pkg){
         if(t.exempt.contains(pkg))return;
+        visitProfile=profiles.active();
         boolean timed=t.timed(pkg);
         if(!timed && (!t.p.getBoolean("stats",false) ||
                 getPackageManager().getLaunchIntentForPackage(pkg)==null))return;
@@ -80,7 +109,7 @@ public class TimerService extends AccessibilityService {
     }
     private void finishVisit(){
         if(current!=null && t.p.getBoolean("notify",false))getSystemService(NotificationManager.class).cancel(303);
-        if(entered && current!=null)t.leave(current);
+        if(entered && current!=null && profiles.active().equals(visitProfile))t.leave(current);
         current=null;entered=false;last=-1;
     }
     private void interruptVisit(){
@@ -92,7 +121,7 @@ public class TimerService extends AccessibilityService {
         }
     }
     private void account(boolean enforce){
-        if(current==null)return;
+        if(current==null || !profiles.active().equals(visitProfile))return;
         if(!entered){
             if(enforce && t.blocked(current))interruptVisit();
             else if(enforce){t.enter(current);entered=true;start();}
@@ -144,6 +173,7 @@ public class TimerService extends AccessibilityService {
     @Override public void onInterrupt(){}
     @Override public void onDestroy(){
         pause();finishVisit();
+        handler.removeCallbacks(transition);
         if(registered)unregisterReceiver(screen);
         running=false;pending=null;
         super.onDestroy();

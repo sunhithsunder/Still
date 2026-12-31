@@ -24,7 +24,7 @@ public class Home extends Activity {
     static final String[] fonts={"Sans","Serif","Mono","Light"};
     static final String[] aligns={"Left","Centre","Right"};
     static final String[] positions={"Top","Centre","Bottom"};
-    static final String[] swipes={"Off","All apps","Settings","Camera","Clock","Calendar","App timers","Choose app"};
+    static final String[] swipes={"Off","All apps","Settings","Camera","Clock","Calendar","App timers","Choose app","Switch profile"};
     static final String[] days={"EEEE, d MMMM","EEE, d MMM","d MMMM yyyy","dd / MM / yyyy"};
     static final String[] modes={"Essential","Blank","Custom"};
     static final String[] gestures={"Swipe up","Swipe down","Swipe left","Swipe right","Double tap"};
@@ -55,6 +55,11 @@ public class Home extends Activity {
     SharedPreferences p;
     Timers t;
     Wellbeing wellbeing;
+    Profiles profiles;
+    Design design;
+    Music music;
+    Transfer transfer;
+    String lastPage="";
     CountDownTimer waiting;
     PackageManager pm;
     int fg,bg,dim,accent,small,align,dialogStyle;
@@ -88,6 +93,7 @@ public class Home extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         pm=getPackageManager(); t=new Timers(this); p=t.p;wellbeing=new Wellbeing(this);
+        profiles=new Profiles(this);design=new Design(this);music=new Music(this);transfer=new Transfer(this);
         IntentFilter filter=new IntentFilter();
         filter.addAction(Intent.ACTION_PACKAGE_ADDED);
         filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -131,11 +137,15 @@ public class Home extends Activity {
         }
     }
     @Override protected void onResume(){
-        super.onResume();active=true;
+        super.onResume();active=true;profiles.sync(false);
         if(loaded && !resumeBlock())render();
         if(!loaded && (is("Welcome")||is("Home")))render();
         if(dirty)loadApps();
         handler.postDelayed(pulse,30000);
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);
+        transfer.result(code,result,data);
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
@@ -159,6 +169,7 @@ public class Home extends Activity {
     }
     @Override protected void onPause(){
         rememberScroll();active=false;tracking=false;priorTap=0;
+        handler.removeCallbacks(profiles.alarm);music.detach();
         handler.removeCallbacks(pulse);handler.removeCallbacks(reload);super.onPause();
     }
     @Override protected void onDestroy(){
@@ -170,6 +181,7 @@ public class Home extends Activity {
     final Runnable pulse=new Runnable(){
         public void run(){
             if(!active)return;
+            profiles.sync(true);
             if(batteryText!=null)updateBattery();
             if(loaded && is("Time") && !t.blocked(route().arg)){root();}
             else if(loaded && shownDay!=t.today()){
@@ -272,6 +284,7 @@ public class Home extends Activity {
         int theme=num("theme",0);
         boolean light=theme>1;
         bg=new int[]{0xff000000,0xff17191a,0xfff3efe5,0xffffffff}[theme];
+        if(is("Home") && p.contains("canvas")){bg=design.background();light=Design.light(bg);}
         fg=light?0xff20221f:0xfff2f2ef;
         dim=light?0xff60645f:0xffa1a5a4;
         accent=light?0xff356854:0xffb6d9c7;
@@ -319,6 +332,12 @@ public class Home extends Activity {
     void render(){
         if(isFinishing() || isDestroyed())return;
         if(waiting!=null){waiting.cancel();waiting=null;}
+        music.detach();design.preview=null;
+        if(!lastPage.equals(route().name) && on("fade",false) && (is("Home")||is("All apps"))){
+            android.view.animation.AlphaAnimation a=new android.view.animation.AlphaAnimation(.65f,1f);
+            a.setDuration(150);findViewById(android.R.id.content).startAnimation(a);
+        }
+        lastPage=route().name;
         tracking=false;priorTap=0;shownDay=t.today();
         batteryText=null;list=null;adapter=null;clearSearch=null;
         if(search!=null){
@@ -332,6 +351,7 @@ public class Home extends Activity {
         box=col();scroll.addView(box,new ScrollView.LayoutParams(W,H));
         int margin=dp(is("Home")?num("margin",30):26);
         box.setPadding(margin,dp(is("Home")?48:18),margin,dp(36));
+        if(is("Live preview")){design.editor();return;}
         setContentView(scroll);
         if(is("Home")){
             home();
@@ -356,6 +376,11 @@ public class Home extends Activity {
             case "App timers":case "Timer":case "Time":case "Digital wellbeing":
             case "Shared timers":case "Shared timer":case "Block schedule":case "Daily schedule":
             case "Ignore settings":case "Ignore history":case "Screen time":wellbeing.show(page,id);break;
+            case "Profiles":profiles.list();break;
+            case "Profile":profiles.detail(id);break;
+            case "Profile schedule":profiles.edit(id);break;
+            case "Imported fonts":design.manageFonts();break;
+            case "Backup and restore":transfer.page();break;
             case "Advanced":advanced();break;
         }
         ScrollView s=scroll;int pos=route().scroll;
@@ -398,10 +423,11 @@ public class Home extends Activity {
         if(!is("Home"))root();
         external(Intent.makeMainActivity(a.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
-    void clock(String format,int size,int color,Runnable r){
-        TextClock v=new TextClock(this);ink(v,"",size,color);
-        v.setFormat12Hour(format);v.setFormat24Hour(format);v.setGravity(align|Gravity.CENTER_VERTICAL);
-        v.setMinHeight(dp(48));v.setMaxLines(1);v.setAutoSizeTextTypeUniformWithConfiguration(12,size,1,TypedValue.COMPLEX_UNIT_SP);
+    void clock(String format,int size,int part,Runnable r){
+        TextClock v=new TextClock(this);ink(v,"",size,fg);design.style(v,part);
+        v.setFormat12Hour(format);v.setFormat24Hour(format);
+        v.setMinHeight(dp(48));v.setMaxLines(format.contains("\n")?2:1);
+        if(size>12)v.setAutoSizeTextTypeUniformWithConfiguration(12,size,1,TypedValue.COMPLEX_UNIT_SP);
         add(v);action(v,r);hold(v,()->go("Settings"));
     }
     void home(){
@@ -411,20 +437,7 @@ public class Home extends Activity {
             return false;
         });
         hold(box,()->go("Settings"));
-        int mode=num("mode",0);
-        if(mode==1)return;
-        if(on("clock",true))clock(on("24",true)?"HH:mm":"h:mm a",num("clockSize",72),fg,()->gesture(4));
-        if(on("date",true))clock(days[num("format",0)],num("dateSize",17),dim,()->gesture(5));
-        int pos=num("pos",2);
-        if(pos!=0)flex();space(22);
-        if(on("showFav",true))for(String id:fav){
-            Entry a=find(id);
-            if(a!=null&&!on("hide:"+id,false))favourite(a);
-        }
-        if(pos!=2)flex();
-        if(on("battery",false)){
-            space(22);batteryText=text("",14,dim);batteryText.setGravity(align);updateBattery();
-        }
+        design.populate();
     }
     void favourite(Entry a){
         boolean blocked=t.blocked(a.pkg);
@@ -436,7 +449,7 @@ public class Home extends Activity {
             ink(v,a.name,size,color);
             LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
-            content.gravity=align;
+            content.gravity=design.gravity(2);
             if(extra.isEmpty()){
                 box.addView(v,content);
             }else{
@@ -454,7 +467,7 @@ public class Home extends Activity {
                         super.onMeasure(widthSpec,heightSpec);
                     }
                 };
-                group.setGravity(align|Gravity.CENTER_VERTICAL);
+                group.setGravity(design.gravity(2)|Gravity.CENTER_VERTICAL);
                 group.setBaselineAligned(false);
                 group.addView(v,new LinearLayout.LayoutParams(H,H));
                 TextView timer=new TextView(this);
@@ -465,8 +478,8 @@ public class Home extends Activity {
             }
         }
         v.setMinHeight(dp(48));int pad=dp(num("space",12));
-        v.setPadding(0,pad,0,pad);v.setLetterSpacing(num("letters",0)/100f);
-        v.setGravity(align|Gravity.CENTER_VERTICAL);
+        v.setPadding(0,pad,0,pad);design.style(v,2);
+        if(blocked)v.setAlpha(v.getAlpha()*.5f);
         action(v,()->open(a));hold(v,()->go("App",a.pkg));
     }
     private boolean cancelTouch(MotionEvent event){
@@ -533,7 +546,11 @@ public class Home extends Activity {
         if(on("feedback",false))surface.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
     void doGesture(int act,int which){
-        if(act==7)open(find(p.getString("target"+which,"")));
+        if(act==7){
+            String pkg=p.getString("target"+which,"");
+            if(on("hide:"+pkg,false))say("App hidden in this profile");
+            else open(find(pkg));
+        }
         else gesture(act);
     }
     void gesture(int n){
@@ -544,6 +561,7 @@ public class Home extends Activity {
             case 4:external(new Intent(AlarmClock.ACTION_SHOW_ALARMS));break;
             case 5:external(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN,Intent.CATEGORY_APP_CALENDAR));break;
             case 6:go("App timers");break;
+            case 8:profiles.quick();break;
         }
     }
     void drawer(){
@@ -695,7 +713,7 @@ public class Home extends Activity {
         modal=d;d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(q->{
             if(callback.save(v.getText().toString().trim()))d.dismiss();
-            else v.setError("Enter a value from 1 to 1440");
+            else v.setError(number?"Enter a value from 1 to 1440":"Enter a valid value");
         });
         v.requestFocus();d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
     }
@@ -729,20 +747,30 @@ public class Home extends Activity {
                 if(!user)return;
                 put(key,i+low);val.setText(name+"   "+(i+low));
                 if(sample!=null)sample.setTextSize(i+low);
+                design.update();
             }
         });
         add(bar);space(8);
     }
     void settings(){
+        row("Profiles",profiles.store.name(profiles.store.active()),()->go("Profiles"));
         section("Personalise");
+        link("Live preview",()->go("Live preview"));
         for(String n:new String[]{"Appearance","Home screen","Visibility","Gestures"})link(n,()->go(n));
         section("Manage");
-        for(String n:new String[]{"Favourites","Apps","Hidden apps","App timers","Digital wellbeing","Screen time","Advanced"})link(n,()->go(n));
+        for(String n:new String[]{"Favourites","Apps","Hidden apps","App timers","Digital wellbeing","Screen time","Backup and restore","Advanced"})link(n,()->go(n));
         space(26);link("Back to home",this::root);
         if(!isDefault())link("Set as default launcher",this::makeDefault);
     }
     void appearance(){
-        choice("Theme","theme",themes,0);choice("Typeface","font",fonts,0);toggle("Bold text","bold",false);
+        link("Live preview",()->go("Live preview"));
+        link("Imported fonts",()->go("Imported fonts"));
+        toggle("Subtle transitions","fade",false);
+        int theme=num("theme",0);
+        row("Theme",themes[theme],()->menu("Theme",themes,theme,i->{
+            p.edit().putInt("theme",i).remove("canvas").apply();redraw();
+        }));
+        choice("Typeface","font",fonts,0);toggle("Bold text","bold",false);
         choice("Home alignment","align",aligns,0);
         section("Type sizes");
         slider("App names","size",14,38,23,true);
@@ -758,7 +786,7 @@ public class Home extends Activity {
         row("Mode",modes[mode],()->menu("Home mode",modes,mode,i->{
             put("mode",i);
             if(i==0)p.edit().putBoolean("clock",true).putBoolean("date",true).putBoolean("showFav",true)
-                .putBoolean("battery",false).putBoolean("status",false).putBoolean("indicators",false).apply();
+                .putBoolean("battery",false).putBoolean("music",false).putBoolean("status",false).putBoolean("indicators",false).apply();
             redraw();
         }));
         hint("Blank hides all home content. Hold empty space for Settings or swipe up for apps.");
@@ -776,6 +804,7 @@ public class Home extends Activity {
         toggle("Clock","clock",true);toggle("Date","date",true);toggle("Favourites","showFav",true);
         toggle("Battery percentage","battery",false);toggle("Status bar","status",false);
         toggle("Time remaining","indicators",false);
+        music.settings();
         section("App drawer");
         toggle("Search","search",true);toggle("Open keyboard","keyboard",false);
         toggle("Alphabet headings","headers",true);toggle("Scroll indicator","scroll",false);
@@ -877,16 +906,17 @@ public class Home extends Activity {
         row("Default home",isDefault()?"Still":"Change",this::makeDefault);
         service();
         link("Reset appearance",()->confirm("Reset appearance?","Keep favourites, hidden apps and timers.","Reset",()->{
-            SharedPreferences.Editor e=p.edit();
-            for(String key:new String[]{"theme","font","align","size","bold","margin","space","clockSize","dateSize","letters"})e.remove(key);
-            e.apply();redraw();
+            design.reset();redraw();
         }));
         link("Reset Still",()->confirm("Reset Still?","This clears your settings, favourites, app timers and usage. Installed apps stay on your phone.","Reset",()->{
-            t.journal.data.edit().clear().apply();p.edit().clear().apply();indexApps();stack.subList(1,stack.size()).clear();go("Welcome");
+            for(String id:design.fonts())Transfer.font(this,id).delete();
+            design.cache.clear();
+            t.journal.data.edit().clear().apply();p.edit().clear().apply();profiles.sync(false);indexApps();stack.subList(1,stack.size()).clear();go("Welcome");
         }));
         section("About");
         hint("Still  "+BuildConfig.VERSION_NAME+"\nOffline launcher for Android. Settings and timer data stay on your phone.");
     }
 }
+
 
 
